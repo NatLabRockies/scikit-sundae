@@ -8,7 +8,7 @@ nox.options.sessions = []
 
 @nox.session(name='cleanup', python=False)
 def run_cleanup(_) -> None:
-    """Use os/shutil to remove some files/directories"""
+    """Use os/shutil to remove some files/directories."""
     if os.path.exists('.coverage'):
         os.remove('.coverage')
 
@@ -21,7 +21,7 @@ def run_cleanup(_) -> None:
 @nox.session(name='linter', python=False)
 def run_ruff(session: nox.Session) -> None:
     """
-    Run ruff to check for linting errors
+    Run ruff to check for linting errors.
 
     Use the optional 'format' or 'format-unsafe' arguments to run ruff with the
     --fix or --unsafe-fixes option prior to the linter. You can also use 'stats'
@@ -45,7 +45,7 @@ def run_ruff(session: nox.Session) -> None:
 @nox.session(name='codespell', python=False)
 def run_codespell(session: nox.Session) -> None:
     """
-    Run codespell with the github config file
+    Run codespell with the github config file.
 
     Use the optional 'write' argument to write the corrections directly into
     the files. Otherwise, you will only see a summary of the found errors.
@@ -63,7 +63,7 @@ def run_codespell(session: nox.Session) -> None:
 @nox.session(name='spellcheck', python=False)
 def run_spellcheck(session: nox.Session) -> None:
     """
-    Run codespell with docs files included
+    Run codespell with docs files included.
 
     Use the optional 'write' argument to write the corrections directly into
     the files. Otherwise, you will only see a summary of the found errors.
@@ -81,11 +81,17 @@ def run_spellcheck(session: nox.Session) -> None:
 @nox.session(name='tests', python=False)
 def run_pytest(session: nox.Session) -> None:
     """
-    Run pytest and generate test/coverage reports
+    Run pytest and generate test/coverage reports.
 
     Use the optional 'parallel' argument to run the tests in parallel. As just
     a flag, the number of workers will be determined automatically. Otherwise,
     you can specify the number of workers using an int, e.g., parallel=4.
+
+    To include coverage for the cython .pyx files, you need to rebuild the
+    extensions with line tracing enabled. You can do this with the 'rebuild'
+    session and the optional 'linetrace' argument. Make sure to rebuild again
+    without line tracing after your coverage report, otherwise the extensions
+    will have reduced performance due to the line tracing overhead.
 
     """
     if 'no-reports' in session.posargs:
@@ -125,26 +131,10 @@ def run_pytest(session: nox.Session) -> None:
     session.run(*command)
 
 
-@nox.session(name='badges', python=False)
-def run_genbadge(session: nox.Session) -> None:
-    """Run genbadge to make test/coverage badges"""
-    session.run(
-        'genbadge', 'coverage', '-l',
-        '-i', 'reports/coverage.xml',
-        '-o', 'images/coverage.svg',
-    )
-
-    session.run(
-        'genbadge', 'tests', '-l',
-        '-i', 'reports/junit.xml',
-        '-o', 'images/tests.svg',
-    )
-
-
 @nox.session(name='docs', python=False)
 def run_sphinx(session: nox.Session) -> None:
     """
-    Run spellcheck and then use sphinx to build docs
+    Run spellcheck and then use sphinx to build docs.
 
     Use the optional 'clean' argument to remove everything under the 'build'
     and 'source/api' folders prior to re-building the docs. This is important
@@ -172,30 +162,43 @@ def run_sphinx(session: nox.Session) -> None:
 @nox.session(name='pre-commit', python=False)
 def run_pre_commit(session: nox.Session) -> None:
     """
-    Run all linters/tests and make new badges
+    Run all linters and tests before committing.
 
-    Order of sessions: spellcheck, ruff, pytest, genbadge. Using 'format' for
-    linter, 'write' for spellcheck, and/or 'parallel' for pytest is permitted.
+    Order of sessions: spellcheck, ruff, pytest. All optional command arguments
+    (e.g., 'format' for linter, 'write' for spellcheck, and/or 'parallel' for
+    pytest) are still compatible.
 
     """
     run_spellcheck(session)
     run_ruff(session)
-
     run_pytest(session)
-    run_genbadge(session)
 
 
 @nox.session(name='rebuild', python=False)
 def run_build_ext(session: nox.Session) -> None:
     """
-    Rebuilds the Cython extensions in place
+    Rebuilds the cython extensions in place
 
-    Use this to rebuild your editable package when the Cython files change.
+    Use this to rebuild your editable package when the cython files change.
     This removes the need to fully reinstall. Note, this only works if your
     original install was done in editable mode. Editable mode already takes
     care of keeping modified python files synced, so only rebuild when any
     extension files (.pyx, .pxd) are updated.
 
+    Use the optional 'linetrace' argument to build with cython line tracing so
+    that coverage reports include the .pyx files. Traced builds are slower, so
+    run this session again without 'linetrace' to restore a normal build.
+
     """
+    # Remove old .c files and rebuild, with or without tracing
+    for file in os.listdir('src/sksundae'):
+        if file.endswith('.c'):
+            os.remove(os.path.join('src/sksundae', file))
+
+    linetrace = '1' if 'linetrace' in session.posargs else '0'
+
     session.run('pip', 'install', '--upgrade', '--quiet', 'cython')
-    session.run('python', 'setup.py', 'build_ext', '--inplace')
+    session.run(
+        'python', 'setup.py', 'build_ext', '--inplace',
+        env={'SKSUNDAE_LINETRACE': linetrace},
+    )

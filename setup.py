@@ -12,6 +12,9 @@ from packaging.version import Version
 MIN_VERSION = Version('7.9.0')  # inclusive [MIN_VERSION, MAX_VERSION)
 MAX_VERSION = Version('7.10.0')  # not inclusive
 
+SKSUNDAE_SDIST = os.environ.get('SKSUNDAE_SDIST', 0)
+SKSUNDAE_LINETRACE = os.environ.get('SKSUNDAE_LINETRACE', 0)
+
 
 def find_sundials():
     search_paths = []
@@ -199,6 +202,15 @@ def get_extensions():
 
         MACROS.append(('SUNDIALS_HAS_LAPACK', None))
 
+    # Optional line tracing for Cython coverage reports (slow, dev use only).
+    # Cython's sys.monitoring tracing hangs coverage's ctrace core when Python
+    # exceptions propagate through callbacks, so use legacy tracing instead.
+    DIRECTIVES = {'language_level': 3}
+    if int(SKSUNDAE_LINETRACE):  # Enable line tracing for Cython coverage
+        DIRECTIVES['linetrace'] = True
+        MACROS.append(('CYTHON_TRACE_NOGIL', '1'))
+        MACROS.append(('CYTHON_USE_SYS_MONITORING', '0'))
+
     # Define the extension modules
     extensions = [
         setuptools.Extension(
@@ -229,16 +241,14 @@ def get_extensions():
 
     ext_modules = cythonize(
         extensions,
-        compiler_directives={'language_level': 3},
+        compiler_directives=DIRECTIVES,
     )
 
     return ext_modules
 
 
 # Run the setup
-BUILD_SDIST = os.environ.get('BUILD_SDIST', 0)
-
-if int(BUILD_SDIST):  # Don't compile extensions if just building sdist
+if int(SKSUNDAE_SDIST):  # Don't compile extensions if just building sdist
     setuptools.setup(
         include_package_data=True,
     )

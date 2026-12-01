@@ -72,6 +72,10 @@ convention = "numpy"
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*" = ["D"]
 
+[tool.coverage.run]
+plugins = ["Cython.Coverage"]  # report coverage for .pyx files on traced builds
+core = "ctrace"  # plugins aren't supported by the sysmon or pytrace cores
+
 [tool.coverage.report]
 exclude_also = [
     "def __repr__",
@@ -89,6 +93,7 @@ docs = [
     "pydata-sphinx-theme",
 ]
 tests = [
+    "cython",
     "pandas",
     "pytest",
     "pytest-cov",

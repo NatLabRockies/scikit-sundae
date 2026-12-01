@@ -39,7 +39,7 @@ jobs:
       - name: Extract local package version
         id: local
         env:  # Don't let extensions compile, just grab version
-          BUILD_SDIST: 1  
+          SKSUNDAE_SDIST: 1  
         run: |
           python -m pip install --upgrade pip
           pip install --upgrade setuptools numpy cython
@@ -147,15 +147,9 @@ jobs:
           path: wheelhouse/*.whl
 
   build-sdist:
-    name: (sdist, ${{ matrix.os }})
+    name: (sdist, ubuntu-latest)
     needs: [details, check-version]
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.15"]
+    runs-on: ubuntu-latest
 
     defaults:
       run:
@@ -169,23 +163,23 @@ jobs:
         uses: mamba-org/setup-micromamba@v3
         with:  # ci_environment.yml specifies sundials version to compile
           environment-file: environments/ci_environment.yml
-          create-args: python=${{ matrix.python-version }}
+          create-args: python=3.15
 
       - name: Install build
         run: pip install build
 
       - name: Build sdist
         env:  # Don't compile extensions if just building sdist
-          BUILD_SDIST: 1
+          SKSUNDAE_SDIST: 1
         run: |
-          echo "BUILD_SDIST is set to: $BUILD_SDIST"
+          echo "SKSUNDAE_SDIST is set to: $SKSUNDAE_SDIST"
           python -m build --sdist
           
       - name: Test source installation
         env:  # Make sure extensions compile during actual install
-          BUILD_SDIST: 0
+          SKSUNDAE_SDIST: 0
         run: |
-          echo "BUILD_SDIST is set to: $BUILD_SDIST"
+          echo "SKSUNDAE_SDIST is set to: $SKSUNDAE_SDIST"
           python -m pip install --upgrade pip
           pip install dist/*.tar.gz -v
           
