@@ -3,7 +3,7 @@
 ## [Unreleased](https://github.com/NatLabRockies/scikit-sundae)
 
 ### New Features
-None.
+- Add build option that includes line tracing; setup with `codecov` ([#62](https://github.com/NatLabRockies/scikit-sundae/pull/62))
 
 ### Optimizations
 None.
