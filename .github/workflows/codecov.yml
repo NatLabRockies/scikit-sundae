@@ -1,0 +1,72 @@
+name: codecov
+
+on:
+  push:
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "images/**"
+      - "LICENSE"
+      - "LICENSES_bundled"
+      - ".github/ISSUE_TEMPLATE/**"
+
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "images/**"
+      - "LICENSE"
+      - "LICENSES_bundled"
+      - ".github/ISSUE_TEMPLATE/**"
+
+jobs:
+  tests:
+    name: Collect and upload coverage
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python and SUNDIALS
+        uses: mamba-org/setup-micromamba@v3
+        with:  # ci_environment.yml specifies sundials version to compile
+          environment-file: environments/ci_environment.yml
+          create-args: python=3.15
+
+      - name: Verify environment
+        run: |
+          micromamba info
+          micromamba list
+
+      - name: Install scikit-sundae
+        env:  # Enable line tracing during build for coverage on pyx files
+          SKSUNDAE_LINETRACE: 1
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade nox[uv]
+          pip install .[tests]
+
+      - name: List info
+        run: |
+          micromamba info
+          micromamba list
+
+      - name: Collect coverage
+        run: nox -s tests -- codecov
+
+      - name: Upload to codecov
+        uses: codecov/codecov-action@v6
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          verbose: true
+          flags: unittests
+          env_vars: OS,PYTHON
+          files: ./coverage.xml
+          name: codecov-umbrella
+          fail_ci_if_error: false

@@ -2,7 +2,7 @@
 
 [![ci-tests](https://github.com/NatLabRockies/scikit-sundae/actions/workflows/ci.yml/badge.svg)](https://github.com/NatLabRockies/scikit-sundae/actions/workflows/ci.yml) &nbsp;
 [![license](https://img.shields.io/badge/license-BSD--3-blue.svg)](https://github.com/NatLabRockies/scikit-sundae/blob/main/LICENSE) &nbsp;
-![coverage](https://github.com/NatLabRockies/scikit-sundae/blob/main/images/coverage.svg?raw=true) <br>
+[![codecov](https://codecov.io/gh/NatLabRockies/scikit-sundae/graph/badge.svg?token=95F56USFGA)](https://codecov.io/gh/NatLabRockies/scikit-sundae) <br>
 [![conda](https://img.shields.io/conda/vn/conda-forge/scikit-sundae)](https://anaconda.org/channels/conda-forge/packages/scikit-sundae/overview) &nbsp;
 [![conda-downloads](https://img.shields.io/conda/d/conda-forge/scikit-sundae)](https://anaconda.org/conda-forge/scikit-sundae) <br>
 [![pypi](https://img.shields.io/pypi/v/scikit-sundae)](https://pypi.org/project/scikit-sundae) &nbsp;
