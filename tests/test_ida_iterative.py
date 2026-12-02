@@ -4,6 +4,8 @@ import numpy.testing as npt
 
 from sksundae.ida import IDA, IDAPrecond, IDAJacTimes
 
+# fmt: off
+
 
 def dae(t, y, yp, res):
     res[0] = yp[0] - 0.1
@@ -92,7 +94,7 @@ def test_incompatible_options(linsolver):
 
     # iterative solvers don't support jacfn from sparsity or explicit
     with pytest.raises(ValueError):
-        _ = IDA(dae, linsolver=linsolver, sparisty=np.eye(2))
+        _ = IDA(dae, linsolver=linsolver, sparsity=np.eye(2))
 
     with pytest.raises(ValueError):
         _ = IDA(dae, linsolver=linsolver, jacfn=jacfn)
