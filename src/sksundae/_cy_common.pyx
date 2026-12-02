@@ -32,17 +32,18 @@ config = {
     "SUNDIALS_BLAS_LAPACK_ENABLED": SUNDIALS_BLAS_LAPACK_ENABLED,
 }
 
-if SUNDIALS_FLOAT_TYPE == "float":
-    from numpy import float32 as DTYPE
-elif SUNDIALS_FLOAT_TYPE == "double":
-    from numpy import float64 as DTYPE
-elif SUNDIALS_FLOAT_TYPE == "long double":
-    from numpy import longdouble as DTYPE
+_FLOAT_TYPES = {
+    "float": np.float32,
+    "double": np.float64,
+    "long double": np.longdouble,
+}
+_INT_TYPES = {
+    "int": np.int32,
+    "long int": np.int64,
+}
 
-if SUNDIALS_INT_TYPE == "int":
-    from numpy import int32 as INT_TYPE
-elif SUNDIALS_INT_TYPE == "long int":
-    from numpy import int64 as INT_TYPE
+DTYPE = _FLOAT_TYPES[SUNDIALS_FLOAT_TYPE]
+INT_TYPE = _INT_TYPES[SUNDIALS_INT_TYPE]
 
 
 cdef _pyerr_handler():
@@ -180,5 +181,4 @@ cdef np2smat(np.ndarray np_A, SUNMatrix smat, object sparsity):
     elif matrix_id == SUNMATRIX_SPARSE and np_A.ndim == 2:
         np2smat_sparse2D(np_A, smat, sparsity)
     else:
-        raise TypeError("Only 'dense', 'band', or 'sparse' SUNMatrix are"
-                        " supported for 'smat'.")
+        raise TypeError("Unsupported SUNMatrix type.")  # pragma: no cover

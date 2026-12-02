@@ -80,6 +80,8 @@ core = "ctrace"  # plugins aren't supported by the sysmon or pytrace cores
 exclude_also = [
     "def __repr__",
     "if TYPE_CHECKING",
+    "raise MemoryError",
+    "raise RuntimeError",
 ]
 
 [project.optional-dependencies]
