@@ -96,10 +96,7 @@ cdef int _resfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr,
     np_yp = svec2np(yp)
     np_rr = svec2np(rr, writable=True)
 
-    if aux.with_userdata:
-        _ = aux.resfn(t, np_yy, np_yp, np_rr, aux.userdata)
-    else:
-        _ = aux.resfn(t, np_yy, np_yp, np_rr)
+    _ = aux.resfn(t, np_yy, np_yp, np_rr, *aux.args)
 
     return 0
 
@@ -115,10 +112,7 @@ cdef int _eventsfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
     np_yp = svec2np(yp)
     np_ee = sptr2np(ee, aux.num_events, writable=True)
 
-    if aux.with_userdata:
-        _ = aux.eventsfn(t, np_yy, np_yp, np_ee, aux.userdata)
-    else:
-        _ = aux.eventsfn(t, np_yy, np_yp, np_ee)
+    _ = aux.eventsfn(t, np_yy, np_yp, np_ee, *aux.args)
     
     return 0
 
@@ -135,10 +129,7 @@ cdef int _jacfn_wrapper(sunrealtype t, sunrealtype cj, N_Vector yy, N_Vector yp,
     np_yp = svec2np(yp)
     np_rr = svec2np(rr)
 
-    if aux.with_userdata:
-        _ = aux.jacfn(t, np_yy, np_yp, np_rr, cj, aux.np_JJ, aux.userdata)
-    else:
-        _ = aux.jacfn(t, np_yy, np_yp, np_rr, cj, aux.np_JJ)
+    _ = aux.jacfn(t, np_yy, np_yp, np_rr, cj, aux.np_JJ, *aux.args)
 
     np2smat(aux.np_JJ, JJ, aux.sparsity)
 
@@ -157,10 +148,7 @@ cdef int _psetup_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr,
     np_yp = svec2np(yp)
     np_rr = svec2np(rr)
 
-    if aux.with_userdata:
-        _ = psetup(t, np_yy, np_yp, np_rr, cj, aux.userdata)
-    else:
-        _ = psetup(t, np_yy, np_yp, np_rr, cj)
+    _ = psetup(t, np_yy, np_yp, np_rr, cj, *aux.args)
 
     return 0
 
@@ -180,11 +168,7 @@ cdef int _psolve_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr,
     np_rv = svec2np(rv)
     np_zv = svec2np(zv, writable=True)
 
-    if aux.with_userdata:
-        _ = psolve(t, np_yy, np_yp, np_rr, np_rv, np_zv, cj, delta,
-                   aux.userdata)
-    else:
-        _ = psolve(t, np_yy, np_yp, np_rr, np_rv, np_zv, cj, delta)
+    _ = psolve(t, np_yy, np_yp, np_rr, np_rv, np_zv, cj, delta, *aux.args)
 
     return 0
 
@@ -201,10 +185,7 @@ cdef int _jvsetup_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr,
     np_yp = svec2np(yp)
     np_rr = svec2np(rr)
 
-    if aux.with_userdata:
-        _ = jvsetup(t, np_yy, np_yp, np_rr, cj, aux.userdata)
-    else:
-        _ = jvsetup(t, np_yy, np_yp, np_rr, cj)
+    _ = jvsetup(t, np_yy, np_yp, np_rr, cj, *aux.args)
 
     return 0
 
@@ -224,10 +205,7 @@ cdef int _jvsolve_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr,
     np_vv = svec2np(vv)
     np_Jv = svec2np(Jv, writable=True)
 
-    if aux.with_userdata:
-        _ = jvsolve(t, np_yy, np_yp, np_rr, np_vv, np_Jv, cj, aux.userdata)
-    else:
-        _ = jvsolve(t, np_yy, np_yp, np_rr, np_vv, np_Jv, cj)
+    _ = jvsolve(t, np_yy, np_yp, np_rr, np_vv, np_Jv, cj, *aux.args)
 
     return 0
 
@@ -242,8 +220,8 @@ cdef class AuxData:
     """
     cdef np.ndarray np_JJ       # Jacobian matrix (1D or 2D)
     cdef int num_events         # number of event functions
-    cdef bint with_userdata     # if user callables expect userdata
 
+    cdef object args            # () or (userdata,) to unpack in Callables
     cdef object resfn           # Callable
     cdef object userdata        # Any
     cdef object eventsfn        # Callable
@@ -256,7 +234,7 @@ cdef class AuxData:
     def __cinit__(self, sunindextype NEQ, object options):
         self.resfn = options["resfn"]
         self.userdata = options["userdata"]
-        self.with_userdata = 1 if self.userdata is not None else 0
+        self.args = (self.userdata,) if self.userdata is not None else ()
 
         self.eventsfn = options["eventsfn"]
         self.num_events = options["num_events"]
@@ -368,10 +346,7 @@ cdef class _idaLSSparseDQJac:
             y_tmp[cols] += inc[cols]
             yp_tmp[cols] += cj*inc[cols]
           
-            if aux.with_userdata:
-                _ = aux.resfn(t, y_tmp, yp_tmp, r_tmp, aux.userdata)
-            else:
-                _ = aux.resfn(t, y_tmp, yp_tmp, r_tmp)
+            _ = aux.resfn(t, y_tmp, yp_tmp, r_tmp, *aux.args)
 
             diff = r_tmp - res
             
@@ -1396,7 +1371,7 @@ def _check_options(options: dict) -> None:
         raise ValueError("'sparsity' must be a square matrix.")
 
     if (linsolver in iterative) and (sparsity is not None):
-        raise ValueError("'sparsity' is not compatitle with iterative linear"
+        raise ValueError("'sparsity' is not compatible with iterative linear"
                          f" solvers: {iterative}.")
 
     options["sparsity"] = sparsity  # save update to CSC sparse, if done
@@ -1537,7 +1512,7 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("jacfn", jacfn, expected)
 
     if jacfn and linsolver in iterative:
-        raise ValueError("'jacfn' is not compatitle with iterative linear"
+        raise ValueError("'jacfn' is not compatible with iterative linear"
                          f" solvers: {iterative}.")
 
     # preference between sparsity and jacfn
@@ -1563,7 +1538,7 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("precond.solvefn", precond.solvefn, expected)
 
     if precond and linsolver in direct:
-        raise ValueError("'precond' is not compatitle with direct linear"
+        raise ValueError("'precond' is not compatible with direct linear"
                          f" solvers: {direct}.")
 
     # jactimes
@@ -1582,5 +1557,5 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("jactimes.solvefn", jactimes.solvefn, expected)
 
     if jactimes and linsolver in direct:
-        raise ValueError("'jactimes' is not compatitle with direct linear"
+        raise ValueError("'jactimes' is not compatible with direct linear"
                          f" solvers: {direct}.")
