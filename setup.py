@@ -226,7 +226,7 @@ def get_extensions():
             sources=['src/sksundae/_cy_cvode.pyx'],
             include_dirs=SUNDIALS_INCLUDE_DIRS,
             library_dirs=SUNDIALS_LIBRARY_DIRS,
-            libraries=LIBRARIES + ['sundials_cvode'],
+            libraries=LIBRARIES + ['sundials_cvodes'],
             define_macros=MACROS,
         ),
         setuptools.Extension(
@@ -234,7 +234,7 @@ def get_extensions():
             sources=['src/sksundae/_cy_ida.pyx'],
             include_dirs=SUNDIALS_INCLUDE_DIRS,
             library_dirs=SUNDIALS_LIBRARY_DIRS,
-            libraries=LIBRARIES + ['sundials_ida'],
+            libraries=LIBRARIES + ['sundials_idas'],
             define_macros=MACROS,
         ),
     ]

@@ -34,7 +34,7 @@ from .cvode._jactimes import CVODEJacTimes
 
 
 # Messages shorted from documentation online:
-# https://sundials.readthedocs.io/en/latest/cvode/Constants_link.html
+# https://sundials.readthedocs.io/en/latest/cvodes/Constants_link.html
 CVMESSAGES = {
     0: "Successful function return.",
     1: "Reached specified tstop.",
@@ -64,11 +64,26 @@ CVMESSAGES = {
     -25: "Bad t value. t must be within the last step interval.",
     -26: "The output derivate vector is NULL.",
     -27: "The output and initial times are too close to each other.",
-    -28: "CVODE experienced a vector operation error.",
-    -29: "The projection memory was NULL.",
-    -30: "The projection function unrecoverably failed.",
-    -31: "The projection function had repeated recoverable errors.",
-    -32: "A SUNContext error occurred while initializing the solver.",
+    -30: "Quadrature integration was not activated.",
+    -31: "The quadrature function had a non-recoverable error.",
+    -32: "The quadrature function failed on the first call.",
+    -33: "The quadrature function had repeated recoverable errors.",
+    -34: "'quadfn' returned recoverable errors, but the solver cannot recover.",
+    -40: "Forward sensitivity integration was not activated.",
+    -41: "The sensitivity function had a non-recoverable error.",
+    -42: "The sensitivity function failed on the first call.",
+    -43: "The sensitivity function had repeated recoverable errors.",
+    -44: "'sensfn' returned recoverable errors, but the solver cannot recover.",
+    -45: "The sensitivity index is larger than the number of sensitivities.",
+    -50: "Quadrature sensitivity integration was not activated.",
+    -51: "The quadrature sensitivity function had a non-recoverable error.",
+    -52: "The quadrature sensitivity function failed on the first call.",
+    -53: "The quadrature sensitivity function had repeated recoverable errors.",
+    -54: "'quadsensfn' returned recoverable errors, but cannot recover.",
+    -55: "A SUNContext error occurred while initializing the solver.",
+    -56: "The projection memory was NULL.",
+    -57: "The projection function unrecoverably failed.",
+    -58: "The projection function had repeated recoverable errors.",
     -99: "An unrecognized error occurred within the solver.",
 }
 
@@ -542,8 +557,8 @@ cdef class CVODE:
 
     cdef _setup(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0):
 
-        # Enumerated steps roughly correspond to the SUNDIALS documentation,
-        # available at https://sundials.readthedocs.io/en/latest/cvode/Usage.
+        # Enumerated steps roughly correspond to the SUNDIALS CVODES docs:
+        # https://sundials.readthedocs.io/en/latest/cvodes/Usage/SIM.html
 
         cdef int flag
         cdef np.ndarray np_eventsdir
@@ -570,7 +585,7 @@ cdef class CVODE:
         y0_tmp = svec2np(self.yy, writable=True)
         y0_tmp[:] = y0
 
-        # 5) Create CVODE object
+        # 5) Create CVODES object
         if self._options["method"] == "adams":
             method = CV_ADAMS
         elif self._options["method"] == "bdf":
@@ -580,13 +595,13 @@ cdef class CVODE:
         if self.mem is NULL:
             raise MemoryError("CVodeCreate returned a NULL pointer for 'mem'.")
 
-        # Attach AuxData - usually done in step 16, but needs to occur here,
+        # Attach AuxData - usually done in step 12, but needs to occur here,
         # before attaching preconditioner.
         flag = CVodeSetUserData(self.mem, <void*> self.aux)
         if flag < 0:
             raise RuntimeError("CVodeSetUserData - " + CVMESSAGES[flag])
 
-        # 6) Initialize CVODE solver
+        # 6) Initialize CVODES solver
         flag = CVodeInit(self.mem, _rhsfn_wrapper, t0, self.yy)
         if flag < 0:
             raise RuntimeError("CVodeInit - " + CVMESSAGES[flag])
@@ -597,12 +612,14 @@ cdef class CVODE:
         # 8) and 9) Create matrix and linear solver - they must match
         self._create_linsolver()
 
-        # 10) Attach the linear solver
+        # 10) Set linear solver optional inputs (skip, set at end below)
+
+        # 11) Attach the linear solver
         flag = CVodeSetLinearSolver(self.mem, self.LS, self.A)
         if flag < 0:
             raise RuntimeError("CVodeSetLinearSolver - " + LSMESSAGES[flag])
 
-        # 11) Set linear solver optional inputs
+        # 12) Set optional inputs
         spjac = None
         if (self.aux.jacfn is None) and (self.aux.sparsity is not None):
             spjac = _cvLSSparseDQJac(self.aux)  # setup/store jacfn in AuxData
@@ -631,11 +648,11 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeSetJacTimes - " + LSMESSAGES[flag])
 
-        # 12) Create nonlinear solver object (skip, use default Newton solver)
+        # 13) Create nonlinear solver object (skip, use default Newton solver)
 
-        # 13) Attach nonlinear solver module (skip, use default Newton solver)
+        # 14) Attach nonlinear solver module (skip, use default Newton solver)
 
-        # 14) Set nonlinear solver optional inputs
+        # 15) Set nonlinear solver optional inputs
         cdef int max_nonlin_iters = <int> self._options["max_nonlin_iters"]
         flag = CVodeSetMaxNonlinIters(self.mem, max_nonlin_iters)
         if flag < 0:
@@ -646,7 +663,7 @@ cdef class CVODE:
         if flag < 0:
             raise RuntimeError("CVodeSetMaxConvFails - " + CVMESSAGES[flag])
 
-        # 15) Specify rootfinding problem
+        # 16) Specify rootfinding problem
         num_events = self._options["num_events"]
         if self.aux.eventsfn:
             flag = CVodeRootInit(self.mem, <int> num_events, _eventsfn_wrapper)
@@ -659,7 +676,7 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVSetRootDirection - " + CVMESSAGES[flag])
 
-        # 16) Set optional inputs
+        # Set optional inputs (continued from 12, 15)
         SUNContext_ClearErrHandlers(self.ctx)
         SUNContext_PushErrHandler(self.ctx, _sunerr_handler, NULL)
 

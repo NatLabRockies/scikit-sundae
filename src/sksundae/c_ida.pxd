@@ -1,7 +1,7 @@
 from .c_sundials cimport *
 
-# ida.h
-cdef extern from "ida/ida.h":
+# idas.h
+cdef extern from "idas/idas.h":
 
     # user-supplied functions
     ctypedef int (*IDAResFn)(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr, void* data) except -1
@@ -67,8 +67,8 @@ cdef extern from "ida/ida.h":
     # free functions
     void IDAFree(void** mem)
 
-# ida_ls.h
-cdef extern from "ida/ida_ls.h":
+# idas_ls.h
+cdef extern from "idas/idas_ls.h":
 
     # user-supplied functions
     ctypedef int (*IDALsJacFn)(
