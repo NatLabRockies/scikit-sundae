@@ -166,7 +166,7 @@ class IDA:
 
         When any user-defined function requires data outside of their normal
         arguments, you can supply optional 'userdata'. When given, 'userdata'
-        must appear in ALL function signatures ('rhsfn', 'eventsfn', 'jacfn',
+        must appear in ALL function signatures ('resfn', 'eventsfn', 'jacfn',
         'precond', and 'jactimes') even if it is not used in all functions. Of
         course this does not apply to functions that are provided as `None`.
         Note that 'userdata' only takes up one argument position; however,

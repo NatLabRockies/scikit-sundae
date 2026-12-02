@@ -4,6 +4,8 @@ import numpy.testing as npt
 
 from sksundae.cvode import CVODE, CVODEPrecond, CVODEJacTimes
 
+# fmt: off
+
 
 def ode(t, y, yp):
     yp[0] = 0.1
@@ -88,7 +90,7 @@ def test_incompatible_options(linsolver):
 
     # iterative solvers don't support jacfn from sparsity or explicit
     with pytest.raises(ValueError):
-        _ = CVODE(ode, linsolver=linsolver, sparisty=np.eye(2))
+        _ = CVODE(ode, linsolver=linsolver, sparsity=np.eye(2))
 
     with pytest.raises(ValueError):
         _ = CVODE(ode, linsolver=linsolver, jacfn=jacfn)

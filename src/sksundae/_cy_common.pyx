@@ -32,17 +32,18 @@ config = {
     "SUNDIALS_BLAS_LAPACK_ENABLED": SUNDIALS_BLAS_LAPACK_ENABLED,
 }
 
-if SUNDIALS_FLOAT_TYPE == "float":
-    from numpy import float32 as DTYPE
-elif SUNDIALS_FLOAT_TYPE == "double":
-    from numpy import float64 as DTYPE
-elif SUNDIALS_FLOAT_TYPE == "long double":
-    from numpy import longdouble as DTYPE
+_FLOAT_TYPES = {
+    "float": np.float32,
+    "double": np.float64,
+    "long double": np.longdouble,
+}
+_INT_TYPES = {
+    "int": np.int32,
+    "long int": np.int64,
+}
 
-if SUNDIALS_INT_TYPE == "int":
-    from numpy import int32 as INT_TYPE
-elif SUNDIALS_INT_TYPE == "long int":
-    from numpy import int64 as INT_TYPE
+DTYPE = _FLOAT_TYPES[SUNDIALS_FLOAT_TYPE]
+INT_TYPE = _INT_TYPES[SUNDIALS_INT_TYPE]
 
 
 cdef _pyerr_handler():
@@ -122,8 +123,8 @@ cdef np2smat_band(np.ndarray[DTYPE_t, ndim=2] np_A, SUNMatrix smat):
             sm_cols[j][i-j+smu] = np_A[i,j]
 
 
-cdef np2smat_sparse1D(np.ndarray[DTYPE_t, ndim=1] np_A, SUNMatrix smat,
-                      object sparsity):
+cdef np2smat_sparse(np.ndarray[DTYPE_t, ndim=1] np_A, SUNMatrix smat,
+                    object sparsity):
     """Fill a SUNSparseMatrix with values from a 1D numpy array."""
     cdef sunindextype nnz, nidx, nptr
     cdef sunrealtype* data = SUNSparseMatrix_Data(smat)
@@ -141,32 +142,6 @@ cdef np2smat_sparse1D(np.ndarray[DTYPE_t, ndim=1] np_A, SUNMatrix smat,
     indptrs[0:nptr] = <sunindextype*> &np_indptr[0]
 
 
-cdef np2smat_sparse2D(np.ndarray[DTYPE_t, ndim=2] np_A, SUNMatrix smat,
-                      object sparsity):
-    """Fill a SUNSparseMatrix with values from a 2D numpy array."""
-    cdef sunindextype i, j, start, end, idx
-    cdef sunindextype nnz, nidx, nptr, ncols
-    cdef sunrealtype* data = SUNSparseMatrix_Data(smat)
-    cdef sunindextype* indices = SUNSparseMatrix_IndexValues(smat)
-    cdef sunindextype* indptrs = SUNSparseMatrix_IndexPointers(smat)
-    cdef np.ndarray[INT_TYPE_t, ndim=1] np_indices = sparsity.indices
-    cdef np.ndarray[INT_TYPE_t, ndim=1] np_indptr = sparsity.indptr
-
-    nidx = <sunindextype> sparsity.indices.size
-    nptr = <sunindextype> sparsity.indptr.size
-
-    indices[0:nidx] = <sunindextype*> &np_indices[0]
-    indptrs[0:nptr] = <sunindextype*> &np_indptr[0]
-
-    ncols = <sunindextype> np_A.shape[1]
-    for j in range(ncols):
-        start = sparsity.indptr[j]
-        end = sparsity.indptr[j+1]
-
-        for i, idx in enumerate(sparsity.indices[start:end]):
-            data[start + i] = np_A[idx,j]
-
-
 cdef np2smat(np.ndarray np_A, SUNMatrix smat, object sparsity):
     """Fill a SUNMatrix with values from np_A using the correct cdef."""
     cdef SUNMatrix_ID matrix_id = SUNMatGetID(smat)
@@ -176,9 +151,6 @@ cdef np2smat(np.ndarray np_A, SUNMatrix smat, object sparsity):
     elif matrix_id == SUNMATRIX_BAND:
         np2smat_band(np_A, smat)
     elif matrix_id == SUNMATRIX_SPARSE and np_A.ndim == 1:
-        np2smat_sparse1D(np_A, smat, sparsity)
-    elif matrix_id == SUNMATRIX_SPARSE and np_A.ndim == 2:
-        np2smat_sparse2D(np_A, smat, sparsity)
+        np2smat_sparse(np_A, smat, sparsity)
     else:
-        raise TypeError("Only 'dense', 'band', or 'sparse' SUNMatrix are"
-                        " supported for 'smat'.")
+        raise TypeError("Unsupported SUNMatrix type.")  # pragma: no cover

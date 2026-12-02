@@ -81,14 +81,14 @@ In the limiting case where the Jacobian is only non-zero along the main diagonal
         pass
 
     sparsity = ...  # sparse matrix or 2D array w/ Jacobian sparsity pattern
-    solver = IDA(resfn, linsolver='sparse', sparisty=sparsity)
+    solver = IDA(resfn, linsolver='sparse', sparsity=sparsity)
 
     # COVDE with a dummy right-hand-side function
     def rhsfn(t, y, yp):
         pass 
 
     sparsity = ...  # sparse matrix or 2D array w/ Jacobian sparsity pattern
-    solver = CVODE(rhsfn, linsolver='sparse', sparisty=sparsity)
+    solver = CVODE(rhsfn, linsolver='sparse', sparsity=sparsity)
 
 Iterative Solvers
 -----------------

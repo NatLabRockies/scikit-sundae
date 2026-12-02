@@ -2,7 +2,6 @@
 # cython: embedsignature=True, embeddedsignature.format='python'
 
 # Standard library
-import os
 import inspect
 
 from warnings import warn
@@ -13,7 +12,6 @@ from typing import Callable, Iterable
 import numpy as np
 cimport numpy as np
 
-from scipy import sparse as sp
 from scipy.optimize._numdiff import group_columns
 from cpython.exc cimport PyErr_Occurred
 
@@ -26,9 +24,10 @@ from .c_sunlinsol cimport *
 
 # Internal cdef headers
 from ._cy_common cimport *
-from ._cy_common import DTYPE, INT_TYPE, config  # Python precisions/config
+from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
+from . import _checks as _chk
 from .utils import RichResult
 from .cvode._precond import CVODEPrecond
 from .cvode._jactimes import CVODEJacTimes
@@ -97,10 +96,7 @@ cdef int _rhsfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
     np_yy = svec2np(yy)
     np_yp = svec2np(yp, writable=True)
 
-    if aux.with_userdata:
-        _ = aux.rhsfn(t, np_yy, np_yp, aux.userdata)
-    else:
-        _ = aux.rhsfn(t, np_yy, np_yp)
+    _ = aux.rhsfn(t, np_yy, np_yp, *aux.args)
 
     return 0
 
@@ -115,10 +111,7 @@ cdef int _eventsfn_wrapper(sunrealtype t, N_Vector yy, sunrealtype* ee,
     np_yy = svec2np(yy)
     np_ee = sptr2np(ee, aux.num_events, writable=True)
 
-    if aux.with_userdata:
-        _ = aux.eventsfn(t, np_yy, np_ee, aux.userdata)
-    else:
-        _ = aux.eventsfn(t, np_yy, np_ee)
+    _ = aux.eventsfn(t, np_yy, np_ee, *aux.args)
     
     return 0
 
@@ -134,10 +127,7 @@ cdef int _jacfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, SUNMatrix JJ,
     np_yy = svec2np(yy)
     np_yp = svec2np(yp)
 
-    if aux.with_userdata:
-        _ = aux.jacfn(t, np_yy, np_yp, aux.np_JJ, aux.userdata)
-    else:
-        _ = aux.jacfn(t, np_yy, np_yp, aux.np_JJ)
+    _ = aux.jacfn(t, np_yy, np_yp, aux.np_JJ, *aux.args)
 
     np2smat(aux.np_JJ, JJ, aux.sparsity)
 
@@ -158,10 +148,7 @@ cdef int _psetup_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
 
     jnew = list((jcurPtr[0],))
 
-    if aux.with_userdata:
-        _ = psetup(t, np_yy, np_yp, jok, jnew, gamma, aux.userdata)
-    else:
-        _ = psetup(t, np_yy, np_yp, jok, jnew, gamma)
+    _ = psetup(t, np_yy, np_yp, jok, jnew, gamma, *aux.args)
 
     jcurPtr[0] = 1 if jnew[0] else 0
 
@@ -182,11 +169,7 @@ cdef int _psolve_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rv,
     np_rv = svec2np(rv)
     np_zv = svec2np(zv, writable=True)
 
-    if aux.with_userdata:
-        _ = psolve(t, np_yy, np_yp, np_rv, np_zv, gamma, delta, lr,
-                   aux.userdata)
-    else:
-        _ = psolve(t, np_yy, np_yp, np_rv, np_zv, gamma, delta, lr)
+    _ = psolve(t, np_yy, np_yp, np_rv, np_zv, gamma, delta, lr, *aux.args)
 
     return 0
 
@@ -202,10 +185,7 @@ cdef int _jvsetup_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
     np_yy = svec2np(yy)
     np_yp = svec2np(yp)
 
-    if aux.with_userdata:
-        _ = jvsetup(t, np_yy, np_yp, aux.userdata)
-    else:
-        _ = jvsetup(t, np_yy, np_yp)
+    _ = jvsetup(t, np_yy, np_yp, *aux.args)
 
     return 0
 
@@ -223,10 +203,7 @@ cdef int _jvsolve_wrapper(N_Vector vv, N_Vector Jv, sunrealtype t, N_Vector yy,
     np_vv = svec2np(vv)
     np_Jv = svec2np(Jv, writable=True)
 
-    if aux.with_userdata:
-        _ = jvsolve(t, np_yy, np_yp, np_vv, np_Jv, aux.userdata)
-    else:
-        _ = jvsolve(t, np_yy, np_yp, np_vv, np_Jv)
+    _ = jvsolve(t, np_yy, np_yp, np_vv, np_Jv, *aux.args)
 
     return 0
 
@@ -241,8 +218,8 @@ cdef class AuxData:
     """
     cdef np.ndarray np_JJ       # Jacobian matrix (1D or 2D)
     cdef int num_events         # number of event functions
-    cdef bint with_userdata     # if user callables expect userdata
 
+    cdef object args            # () or (userdata,) to unpack in Callables
     cdef object rhsfn           # Callable
     cdef object userdata        # Any
     cdef object eventsfn        # Callable
@@ -255,7 +232,7 @@ cdef class AuxData:
     def __cinit__(self, sunindextype NEQ, object options):
         self.rhsfn = options["rhsfn"]
         self.userdata = options["userdata"]
-        self.with_userdata = 1 if self.userdata is not None else 0
+        self.args = (self.userdata,) if self.userdata is not None else ()
 
         self.eventsfn = options["eventsfn"]
         self.num_events = options["num_events"]
@@ -358,10 +335,7 @@ cdef class _cvLSSparseDQJac:
 
             y_tmp[cols] += inc[cols]
           
-            if aux.with_userdata:
-                _ = aux.rhsfn(t, y_tmp, yp_tmp, aux.userdata)
-            else:
-                _ = aux.rhsfn(t, y_tmp, yp_tmp)
+            _ = aux.rhsfn(t, y_tmp, yp_tmp, *aux.args)
 
             diff = yp_tmp - yp
             
@@ -447,8 +421,8 @@ cdef class CVODE:
         
         self._options.update(options)
 
-        method = options.get("method", "").lower()
-        if method == "adams" and "max_order" not in options:
+        method = str(options.get("method", ""))  # type checked in options
+        if method.lower() == "adams" and "max_order" not in options:
             self._options["max_order"] = 12
 
         _check_options(self._options)
@@ -456,15 +430,12 @@ cdef class CVODE:
         self._initialized = False
 
     cdef _create_linsolver(self):
-        iterative = {"gmres", "bicgstab", "tfqmr"}
-        direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
-
-        linsolver = self._options["linsolver"].lower()
+        linsolver = self._options["linsolver"]
 
         if "band" in linsolver:
             uband = <int> self._options["uband"]
             lband = <int> self._options["lband"]
-        elif linsolver in iterative:
+        elif linsolver in _chk.ITERATIVE:
             maxl = <int> self._options["krylov_dim"]
 
             precond = self._options["precond"]
@@ -502,7 +473,7 @@ cdef class CVODE:
         elif linsolver == "tfqmr":
             self.LS = SUNLinSol_SPTFQMR(self.yy, prectype, maxl, self.ctx)
 
-        if (linsolver in direct) and (self.A is NULL):
+        if (linsolver in _chk.DIRECT) and (self.A is NULL):
             raise MemoryError("SUNMatrix constructor returned NULL.")
         elif self.LS is NULL:
             raise MemoryError("SUNLinSol constructor returned NULL.")
@@ -600,9 +571,9 @@ cdef class CVODE:
         y0_tmp[:] = y0
 
         # 5) Create CVODE object
-        if self._options["method"].lower() == "adams":
+        if self._options["method"] == "adams":
             method = CV_ADAMS
-        elif self._options["method"].lower() == "bdf":
+        elif self._options["method"] == "bdf":
             method = CV_BDF
 
         self.mem = CVodeCreate(method, self.ctx)
@@ -642,27 +613,21 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeSetJacFn - " + LSMESSAGES[flag])
 
-        if self.aux.precond is None:
-            pass
-        elif self.aux.precond.setupfn is None:
-            flag = CVodeSetPreconditioner(self.mem, NULL, _psolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("CVodeSetPrecond - " + LSMESSAGES[flag])
-        else:
-            flag = CVodeSetPreconditioner(self.mem, _psetup_wrapper,
-                                          _psolve_wrapper)
+        cdef CVLsPrecSetupFn _psetup = NULL
+        if self.aux.precond is not None:
+            if self.aux.precond.setupfn is not None:
+                _psetup = _psetup_wrapper
+            
+            flag = CVodeSetPreconditioner(self.mem, _psetup, _psolve_wrapper)
             if flag < 0:
                 raise RuntimeError("CVodeSetPrecond - " + LSMESSAGES[flag])
 
-        if self.aux.jactimes is None:
-            pass
-        elif self.aux.jactimes.setupfn is None:
-            flag = CVodeSetJacTimes(self.mem, NULL, _jvsolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("CVodeSetJacTimes - " + LSMESSAGES[flag])
-        else:
-            flag = CVodeSetJacTimes(self.mem, _jvsetup_wrapper,
-                                    _jvsolve_wrapper)
+        cdef CVLsJacTimesSetupFn _jvsetup = NULL
+        if self.aux.jactimes is not None:
+            if self.aux.jactimes.setupfn is not None:
+                _jvsetup = _jvsetup_wrapper
+            
+            flag = CVodeSetJacTimes(self.mem, _jvsetup, _jvsolve_wrapper)
             if flag < 0:
                 raise RuntimeError("CVodeSetJacTimes - " + LSMESSAGES[flag])
 
@@ -688,7 +653,7 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeRootInit - " + CVMESSAGES[flag])
 
-            np_eventsdir = np.array(self.aux.eventsfn.direction, INT_TYPE)
+            np_eventsdir = np.array(self.aux.eventsfn.direction, np.intc)
 
             flag = CVodeSetRootDirection(self.mem, <int*> np_eventsdir.data)
             if flag < 0:
@@ -875,8 +840,8 @@ cdef class CVODE:
                 stop = _handle_events(self.mem, self.aux, tt, yy_tmp)
             elif flag == CV_TSTOP_RETURN:
                 stop = 1
-            elif ind == len(tspan) - 1:
-                stop = 1
+            elif ind == len(tspan) - 1:  # safety net, tspan[-1] is tstop
+                stop = 1  # pragma: no cover
             elif flag < 0:
                 stop = 1
 
@@ -1023,16 +988,17 @@ cdef class CVODE:
         tspan = np.asarray(tspan, DTYPE)
         y0 = np.asarray(y0, DTYPE)
 
+        if tspan.size < 2:
+            raise ValueError("'tspan' length must be >= 2.")
+
         diff = np.diff(tspan)
         if not all(diff > 0) ^ all(diff < 0):
-            raise ValueError("'tspan' must stictly increase or decrease.")
+            raise ValueError("'tspan' must strictly increase or decrease.")
 
         if tspan.size > 2:
             soln = self._normal_solve(tspan, y0)
-        elif tspan.size == 2:
-            soln = self._onestep_solve(tspan, y0)
         else:
-            raise ValueError("'tspan' length must be >= 2.")
+            soln = self._onestep_solve(tspan, y0)
 
         self._initialized = False 
 
@@ -1072,8 +1038,8 @@ cdef _prepare_events(object eventsfn, int num_events):
     elif len(direction) != num_events:
         raise ValueError("'eventsfn.direction' length != 'num_events'.")
 
-    # add extra fields for _handle_events function
-    eventsfn._i_tmp = np.zeros(num_events, INT_TYPE)
+    # add extra fields for _handle_events function, root info is a C int
+    eventsfn._i_tmp = np.zeros(num_events, np.intc)
     eventsfn._i_cnt = np.zeros(num_events, INT_TYPE)
 
     eventsfn._i = []
@@ -1154,7 +1120,7 @@ def _check_signature(name: str, func: Callable, expected: tuple[int]) -> int:
     if has_args or has_kwargs:
         raise ValueError(f"'{name}' cannot include *args or **kwargs.")
 
-    if name == "resfn" and len(parameters) not in expected:
+    if name == "rhsfn" and len(parameters) not in expected:
         raise ValueError(f"'{name}' has an invalid signature. It must only"
                           " have 3 (w/o userdata) or 4 (w/ userdata) args.")
     elif len(parameters) not in expected:
@@ -1187,204 +1153,26 @@ def _check_options(options: dict) -> None:
         warn("'userdata' will be ignored since 'rhsfn' only has 3 args.")
 
     # method
-    valid = {"adams", "bdf"}
-    method = options["method"].lower()
-    if not isinstance(method, str):
-        raise TypeError("'method' must be type str.")
-    elif method not in valid:
-        raise ValueError(f"{method=} is invalid. Must be in {valid}.")
-    
-    # first_step
-    if not isinstance(options["first_step"], Real):
-        raise TypeError("'first_step' must be type float.")
-    elif options["first_step"] < 0.:
-        raise ValueError("'first_step' must be positive or zero.")
-        
-    # min_step
-    if not isinstance(options["min_step"], Real):
-        raise TypeError("'min_step' must be type float.")
-    elif options["min_step"] < 0.:
-        raise ValueError("'min_step' must be positive or zero.")
+    method = _chk.check_str_choice(options, "method", {"adams", "bdf"})
 
-    # max_step
-    if not isinstance(options["max_step"], Real):
-        raise TypeError("'max_step' must be type float.")
-    elif options["max_step"] < 0.:
-        raise ValueError("'max_step' must be positive or zero.")
-    elif options["max_step"] < options["min_step"]:
-        raise ValueError("'max_step' cannot be smaller than 'min_step'.")
+    # first_step, min_step, max_step, rtol, atol
+    _chk.check_time_steps(options)
+    _chk.check_tolerances(options)
 
-    # rtol
-    if not isinstance(options["rtol"], Real):
-        raise TypeError("'rtol' must be type float.")
+    # linsolver, lband, uband, sparsity, nthreads, krylov_dim
+    _chk.check_linsolver(options)
 
-    # atol
-    if isinstance(options["atol"], Real):
-        pass
-    elif not isinstance(options["atol"], Iterable):
-        raise TypeError("'atol' must be type float or Iterable[float].")
-    elif not all(isinstance(x, Real) for x in options["atol"]):
-        raise TypeError("When iterable, all 'atol' values must be float.")
+    iterative, direct = _chk.ITERATIVE, _chk.DIRECT
+    linsolver, sparsity = options["linsolver"], options["sparsity"]
 
-    # linsolver
-    iterative = {"gmres", "bicgstab", "tfqmr"}
-    direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
-    
-    valid = iterative | direct
+    # max_order, max_num_steps, max_nonlin_iters, max_conv_fails
+    max_allowed = 5 if method == "bdf" else 12
+    _chk.check_int(options, "max_order", low=1, high=max_allowed)
+    for name in ("max_num_steps", "max_nonlin_iters", "max_conv_fails"):
+        _chk.check_int(options, name, low=1)
 
-    linsolver = options["linsolver"].lower()
-    if not isinstance(linsolver, str):
-        raise TypeError("'linsolver' must be type str.")
-    elif linsolver not in valid:
-        raise ValueError(f"{linsolver=} is invalid. Must be in {valid}.")
-
-    if "lapack" in linsolver and not config["SUNDIALS_BLAS_LAPACK_ENABLED"]:
-        raise ValueError("Cannot use 'lapack*' solvers. LAPACK not enabled.")
-
-    if linsolver == "sparse" and not config["SUNDIALS_SUPERLUMT_ENABLED"]:
-        raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
-
-    # lband
-    lband = options["lband"]
-    if lband is None:
-        pass
-    elif not isinstance(lband, Integral):
-        raise TypeError("'lband' must be type int.")
-    elif lband < 0:
-        raise ValueError("'lband' must be positive or zero.")
-
-    # uband
-    uband = options["uband"]
-    if uband is None:
-        pass
-    elif not isinstance(uband, Integral):
-        raise TypeError("'uband' must be type int.")
-    elif uband < 0:
-        raise ValueError("'uband' must be positive or zero.")
-
-    # sparsity
-    sparsity = options["sparsity"]
-    if sparsity is None:
-        pass 
-    elif sp.issparse(sparsity):
-        sparsity = sparsity.tocsc()
-    elif isinstance(sparsity, np.ndarray):
-        sparsity = sp.csc_matrix(sparsity)
-    else:
-        raise TypeError("'sparsity' must be either a sparse scipy matrix or a"
-                        " 2D numpy array.")
-
-    if sparsity is None:
-        pass
-    elif sparsity.shape[0] != sparsity.shape[1]:
-        raise ValueError("'sparsity' must be a square matrix.")
-
-    if (linsolver in iterative) and (sparsity is not None):
-        raise ValueError("'sparsity' is not compatitle with iterative linear"
-                         f" solvers: {iterative}.")
-
-    options["sparsity"] = sparsity  # save update to CSC sparse, if done
-
-    # nthreads
-    ncpu_cores = os.cpu_count()
-    nthreads = options["nthreads"]
-    if linsolver == "sparse" and sparsity is not None:
-        if nthreads is None:
-            nthreads = 1
-        elif not isinstance(nthreads, Integral):
-            raise TypeError("'nthreads' must be type int.")
-        elif nthreads == 0:
-            nthreads = 1
-        elif nthreads <= -1 or nthreads > ncpu_cores:
-            nthreads = ncpu_cores
-
-        options["nthreads"] = nthreads  # save defaults update, if done
-
-    # krylov_dim
-    krylov_dim = options["krylov_dim"]
-    if linsolver in iterative:
-        if krylov_dim is None:
-            krylov_dim = 5
-        elif not isinstance(krylov_dim, Integral):
-            raise TypeError("'krylov_dim' must be type int.")
-        elif krylov_dim <= 0:
-            krylov_dim = 5
-
-        options["krylov_dim"] = krylov_dim  # save defaults update, if done
-
-    elif (linsolver in direct) and (krylov_dim is not None):
-        warn("Ignoring 'krylov_dim' since 'linsolver' is not iterative.")
-
-    # consistency between linsolver and lband/uband
-    if ("band" in linsolver) and (lband is None or uband is None):
-        raise ValueError("banded solver requires integer 'lband', 'uband'.")
-    elif ("band" not in linsolver) and (lband is not None or uband is not None):
-        warn("Ignoring 'lband', 'uband' since 'linsolver' is not banded.")
-
-    # consistency between linsolver and sparsity/nthreads
-    if linsolver == "sparse" and sparsity is None:
-        raise ValueError("'sparse' solver requires 'sparsity' not be None.")
-
-    elif linsolver != "sparse" and nthreads is not None:
-        warn("Ignoring 'nthreads' since 'linsolver' is not 'sparse'.")
-
-    # max_order
-    if method == "bdf":
-        max_allowed = 5
-    elif method == "adams":
-        max_allowed = 12
-
-    if not isinstance(options["max_order"], Integral):
-        raise TypeError("'max_order' must be type int.")
-    elif options["max_order"] < 1 or options["max_order"] > max_allowed:
-        raise ValueError(f"'max_order' must be in range [1, {max_allowed}].")
-
-    # max_num_steps
-    if not isinstance(options["max_num_steps"], Integral):
-        raise TypeError("'max_num_steps' must be type int.")
-    elif not options["max_num_steps"] > 0:
-        raise ValueError("'max_num_steps' must be > 0.")
-
-    # max_nonlin_iters
-    if not isinstance(options["max_nonlin_iters"], Integral):
-        raise TypeError("'max_nonlin_iters' must be type int.")
-    elif not options["max_nonlin_iters"] > 0:
-        raise ValueError("'max_nonlin_iters' must be > 0.")
-
-    # max_conv_fails
-    if not isinstance(options["max_conv_fails"], Integral):
-        raise TypeError("'max_conv_fails' must be type int.")
-    elif not options["max_conv_fails"] > 0:
-        raise ValueError("'max_conv_fails' must be > 0.")
-
-    # constraints_idx
-    constraints_idx = options["constraints_idx"]
-    if constraints_idx is None:
-        pass
-    elif not isinstance(constraints_idx, Iterable):
-        raise TypeError("'constraints_idx' must be type Iterable.")
-    elif not all(isinstance(x, Integral) for x in constraints_idx):
-        raise TypeError("All 'constraints_idx' values must be type int.")
-
-    # constraints_type
-    constraints_type = options["constraints_type"]
-    if constraints_type is None:
-        pass
-    elif not isinstance(constraints_type, Iterable):
-        raise TypeError("'constraints_type' must be type Iterable")
-    elif not all(x in (-2, -1, 1, 2) for x in constraints_type):
-        raise ValueError(f"At least one 'constraints_type' value is invalid."
-                          " Values must be in {-2, -1, 1, 2}.")
-
-    # consistency between constraints index and types
-    if constraints_idx is None and constraints_type is None:
-        pass 
-    elif (constraints_idx is None) ^ (constraints_type is None):
-        raise ValueError("'constraints_idx' and 'constraints_type' must both"
-                         " be set or both be None.")
-    elif len(constraints_idx) != len(constraints_type):
-        raise ValueError("'constraints_idx' and 'constraints_type' lengths"
-                         " must be the same.")
+    # constraints_idx, constraints_type
+    _chk.check_constraints(options)
 
     # eventsfn
     eventsfn = options["eventsfn"]
@@ -1426,7 +1214,7 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("jacfn", jacfn, expected)
 
     if jacfn and linsolver in iterative:
-        raise ValueError("'jacfn' is not compatitle with iterative linear"
+        raise ValueError("'jacfn' is not compatible with iterative linear"
                          f" solvers: {iterative}.")
     
     # preference between sparsity and jacfn
@@ -1456,7 +1244,7 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("precond.solvefn", precond.solvefn, expected)
 
     if precond and linsolver in direct:
-        raise ValueError("'precond' is not compatitle with direct linear"
+        raise ValueError("'precond' is not compatible with direct linear"
                          f" solvers: {direct}.")
 
     # jactimes
@@ -1475,5 +1263,5 @@ def _check_options(options: dict) -> None:
         _ = _check_signature("jactimes.solvefn", jactimes.solvefn, expected)
 
     if jactimes and linsolver in direct:
-        raise ValueError("'jactimes' is not compatitle with direct linear"
+        raise ValueError("'jactimes' is not compatible with direct linear"
                          f" solvers: {direct}.")

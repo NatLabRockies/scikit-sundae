@@ -8,13 +8,14 @@
 ### Optimizations
 None.
 
-## Bug Fixes
-None.
+### Bug Fixes
+- Using `min_step` when using the default `max_step` no longer throws an error ([#63](https://github.com/NatLabRockies/scikit-sundae/pull/63)) 
 
 ### Breaking Changes
 None.
 
 ### Chores
+- Refactor `_check_options` functions to use new `_check` module with generalized error checks ([#63](https://github.com/NatLabRockies/scikit-sundae/pull/63))
 - Update `switcher.json` (latest dev and stable docs) for new `v1.2.0` release ([#61](https://github.com/NatLabRockies/scikit-sundae/pull/61))
 
 ## [v1.2.0](https://github.com/NatLabRockies/scikit-sundae/tree/v1.2.0)
