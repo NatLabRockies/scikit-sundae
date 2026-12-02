@@ -15,6 +15,7 @@ None.
 None.
 
 ### Chores
+- Compile against IDAS/CVODES instead of base IDA/CVODE to prep for sensitivities ([#64](https://github.com/NatLabRockies/scikit-sundae/pull/64))
 - Refactor `_check_options` functions to use new `_check` module with generalized error checks ([#63](https://github.com/NatLabRockies/scikit-sundae/pull/63))
 - Update `switcher.json` (latest dev and stable docs) for new `v1.2.0` release ([#61](https://github.com/NatLabRockies/scikit-sundae/pull/61))
 
