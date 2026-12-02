@@ -147,15 +147,15 @@ def test_ignored_options_warn(options):
         _ = CVODE(ode, **options)
 
 
-# def test_disabled_linsolvers(monkeypatch):
-#     monkeypatch.setitem(config, 'SUNDIALS_BLAS_LAPACK_ENABLED', 'False')
-#     monkeypatch.setitem(config, 'SUNDIALS_SUPERLUMT_ENABLED', 'False')
+def test_disabled_linsolvers(monkeypatch):
+    monkeypatch.setitem(config, 'SUNDIALS_BLAS_LAPACK_ENABLED', 'False')
+    monkeypatch.setitem(config, 'SUNDIALS_SUPERLUMT_ENABLED', 'False')
 
-#     with pytest.raises(ValueError, match='LAPACK not enabled'):
-#         _ = CVODE(ode, linsolver='lapackdense')
+    with pytest.raises(ValueError, match='LAPACK not enabled'):
+        _ = CVODE(ode, linsolver='lapackdense')
 
-#     with pytest.raises(ValueError, match='SuperLU_MT not enabled'):
-#         _ = CVODE(ode, linsolver='sparse', sparsity=np.eye(2))
+    with pytest.raises(ValueError, match='SuperLU_MT not enabled'):
+        _ = CVODE(ode, linsolver='sparse', sparsity=np.eye(2))
 
 
 def test_case_insensitive_options():

@@ -1258,19 +1258,12 @@ def _check_options(options: dict) -> None:
     _chk.check_str_choice(options, "calc_initcond", {"y0", "yp0", None})
 
     # calc_init_dt
-    if not isinstance(options["calc_init_dt"], Real):
-        raise TypeError("'calc_init_dt' must be type float.")
-    elif options["calc_init_dt"] == 0.:
+    _chk.check_real(options, "calc_init_dt")
+    if options["calc_init_dt"] == 0.:
         raise ValueError("'calc_init_dt' cannot be 0.")
 
     # algebraic_idx
-    algebraic_idx = options["algebraic_idx"]
-    if algebraic_idx is None:
-        pass
-    elif not isinstance(algebraic_idx, Iterable):
-        raise TypeError("'algebraic_idx' must be type Iterable[int].")
-    elif not all(isinstance(x, Integral) for x in algebraic_idx):
-        raise TypeError("All 'algebraic_idx' values must be type int.")
+    _chk.check_indices(options, "algebraic_idx")
 
     # first_step, min_step, max_step, rtol, atol
     _chk.check_time_steps(options)
@@ -1287,34 +1280,8 @@ def _check_options(options: dict) -> None:
     for name in ("max_num_steps", "max_nonlin_iters", "max_conv_fails"):
         _chk.check_int(options, name, low=1)
 
-    # constraints_idx
-    constraints_idx = options["constraints_idx"]
-    if constraints_idx is None:
-        pass
-    elif not isinstance(constraints_idx, Iterable):
-        raise TypeError("'constraints_idx' must be type Iterable.")
-    elif not all(isinstance(x, Integral) for x in constraints_idx):
-        raise TypeError("All 'constraints_idx' values must be type int.")
-
-    # constraints_type
-    constraints_type = options["constraints_type"]
-    if constraints_type is None:
-        pass
-    elif not isinstance(constraints_type, Iterable):
-        raise TypeError("'constraints_type' must be type Iterable")
-    elif not all(x in (-2, -1, 1, 2) for x in constraints_type):
-        raise ValueError(f"At least one 'constraints_type' value is invalid."
-                          " Values must be in {-2, -1, 1, 2}.")
-
-    # consistency between constraints index and types
-    if constraints_idx is None and constraints_type is None:
-        pass 
-    elif (constraints_idx is None) ^ (constraints_type is None):
-        raise ValueError("'constraints_idx' and 'constraints_type' must both"
-                         " be set or both be None.")
-    elif len(constraints_idx) != len(constraints_type):
-        raise ValueError("'constraints_idx' and 'constraints_type' lengths"
-                         " must be the same.")
+    # constraints_idx, constraints_type
+    _chk.check_constraints(options)
 
     # eventsfn
     eventsfn = options["eventsfn"]

@@ -55,6 +55,17 @@ def check_str_choice(options: dict, name: str, valid: set) -> str | None:
     return value
 
 
+def check_indices(options: dict, name: str) -> None:
+    """Check that an option is None or an iterable of ints."""
+    value = options[name]
+    if value is None:
+        return
+    elif not isinstance(value, Iterable):
+        raise TypeError(f"'{name}' must be type Iterable[int].")
+    elif not all(isinstance(x, Integral) for x in value):
+        raise TypeError(f"All '{name}' values must be type int.")
+
+
 def check_time_steps(options: dict) -> None:
     """Check 'first_step', 'min_step', and 'max_step'."""
     for name in ('first_step', 'min_step', 'max_step'):
@@ -87,10 +98,13 @@ def check_linsolver(options: dict) -> None:
     """
     linsolver = check_str_choice(options, 'linsolver', ITERATIVE | DIRECT)
 
-    if 'lapack' in linsolver and not config['SUNDIALS_BLAS_LAPACK_ENABLED']:
+    # config values are str, e.g., 'True' or 'False', see setup.py
+    has_lapack = config['SUNDIALS_BLAS_LAPACK_ENABLED'] == 'True'
+    if 'lapack' in linsolver and not has_lapack:
         raise ValueError("Cannot use 'lapack*' solvers. LAPACK not enabled.")
 
-    if linsolver == 'sparse' and not config['SUNDIALS_SUPERLUMT_ENABLED']:
+    has_superlu = config['SUNDIALS_SUPERLUMT_ENABLED'] == 'True'
+    if linsolver == 'sparse' and not has_superlu:
         raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
 
     # lband, uband
@@ -154,3 +168,32 @@ def check_linsolver(options: dict) -> None:
 
     elif krylov_dim is not None:
         warn("Ignoring 'krylov_dim' since 'linsolver' is not iterative.")
+
+
+def check_constraints(options: dict) -> None:
+    """Check 'constraints_idx' and 'constraints_type'."""
+    check_indices(options, 'constraints_idx')
+
+    idx = options['constraints_idx']
+    types = options['constraints_type']
+
+    if types is None:
+        pass
+    elif not isinstance(types, Iterable):
+        raise TypeError("'constraints_type' must be type Iterable.")
+    elif not all(x in (-2, -1, 1, 2) for x in types):
+        raise ValueError(
+            "At least one 'constraints_type' value is invalid. Values must be"
+            " in {-2, -1, 1, 2}."
+        )
+
+    if (idx is None) ^ (types is None):
+        raise ValueError(
+            "'constraints_idx' and 'constraints_type' must both be set or"
+            " both be None."
+        )
+    elif idx is not None and len(idx) != len(types):
+        raise ValueError(
+            "'constraints_idx' and 'constraints_type' lengths must be the"
+            " same."
+        )

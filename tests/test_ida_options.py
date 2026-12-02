@@ -149,15 +149,15 @@ def test_ignored_options_warn(options):
         _ = IDA(dae, **options)
 
 
-# def test_disabled_linsolvers(monkeypatch):
-#     monkeypatch.setitem(config, 'SUNDIALS_BLAS_LAPACK_ENABLED', 'False')
-#     monkeypatch.setitem(config, 'SUNDIALS_SUPERLUMT_ENABLED', 'False')
+def test_disabled_linsolvers(monkeypatch):
+    monkeypatch.setitem(config, 'SUNDIALS_BLAS_LAPACK_ENABLED', 'False')
+    monkeypatch.setitem(config, 'SUNDIALS_SUPERLUMT_ENABLED', 'False')
 
-#     with pytest.raises(ValueError, match='LAPACK not enabled'):
-#         _ = IDA(dae, linsolver='lapackdense')
+    with pytest.raises(ValueError, match='LAPACK not enabled'):
+        _ = IDA(dae, linsolver='lapackdense')
 
-#     with pytest.raises(ValueError, match='SuperLU_MT not enabled'):
-#         _ = IDA(dae, linsolver='sparse', sparsity=np.eye(2))
+    with pytest.raises(ValueError, match='SuperLU_MT not enabled'):
+        _ = IDA(dae, linsolver='sparse', sparsity=np.eye(2))
 
 
 def test_case_insensitive_linsolver():
