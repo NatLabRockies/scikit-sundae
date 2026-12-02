@@ -6,6 +6,8 @@ import numpy.testing as npt
 
 from sksundae.cvode import CVODE, CVODEResult
 
+# fmt: off
+
 
 def ode(t, y, yp):
     yp[0] = 0.1
@@ -258,6 +260,13 @@ def test_failures_on_exceptions():
     tspan = np.linspace(0, 10, 11)
     with pytest.raises(ValueError, match='propagated exception'):
         _ = solver.solve(tspan, y0)
+
+    with pytest.raises(ValueError, match='propagated exception'):
+        _ = solver.solve([0, 10], y0)  # onestep solve
+
+    _ = solver.init_step(0, y0)
+    with pytest.raises(ValueError, match='propagated exception'):
+        _ = solver.step(10)
 
     # exceptions in eventsfn
     def eventsfn(t, y, events):

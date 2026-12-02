@@ -6,6 +6,8 @@ import numpy.testing as npt
 
 from sksundae.ida import IDA, IDAResult
 
+# fmt: off
+
 
 def ode(t, y, yp, res):
     res[0] = yp[0] - 0.1
@@ -138,6 +140,7 @@ def test_ida_initcond():
     y0 = np.array([1, 2])
     yp0 = np.array([0.1, 0])
 
+    # correct yp0 given y0
     solver = IDA(dae, rtol=1e-9, atol=1e-12, algebraic_idx=[1],
                  calc_initcond='yp0')
 
@@ -147,6 +150,16 @@ def test_ida_initcond():
     tspan = np.array([0, 10])
     soln = solver.solve(tspan, y0, [0, 0])
     npt.assert_allclose(soln.yp[0], yp0)
+
+    # correct y0 given yp0
+    def resfn(t, y, yp, res):
+        res[0] = yp[0] + y[0]
+        res[1] = 2*y[0] - y[1]
+
+    solver = IDA(resfn, rtol=1e-9, atol=1e-12, calc_initcond='y0')
+
+    soln = solver.init_step(0, [0, 0], [-1, -2])
+    npt.assert_allclose(soln.y, [1, 2])
 
 
 def test_ida_atol():
@@ -363,6 +376,13 @@ def test_failures_on_exceptions():
     tspan = np.linspace(0, 10, 11)
     with pytest.raises(ValueError, match='propagated exception'):
         _ = solver.solve(tspan, y0, yp0)
+
+    with pytest.raises(ValueError, match='propagated exception'):
+        _ = solver.solve([0, 10], y0, yp0)  # onestep solve
+
+    _ = solver.init_step(0, y0, yp0)
+    with pytest.raises(ValueError, match='propagated exception'):
+        _ = solver.step(10)
 
     # exceptions in eventsfn
     def eventsfn(t, y, yp, events):
