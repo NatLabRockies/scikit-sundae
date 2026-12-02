@@ -423,9 +423,7 @@ cdef class CVODE:
         
         self._options.update(options)
 
-        method = options.get("method", "")
-        if not isinstance(method, str):
-            raise TypeError("'method' must be type str.")
+        method = str(options.get("method", ""))  # type checked in options
         if method.lower() == "adams" and "max_order" not in options:
             self._options["max_order"] = 12
 
@@ -660,7 +658,7 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeRootInit - " + CVMESSAGES[flag])
 
-            np_eventsdir = np.array(self.aux.eventsfn.direction, INT_TYPE)
+            np_eventsdir = np.array(self.aux.eventsfn.direction, np.intc)
 
             flag = CVodeSetRootDirection(self.mem, <int*> np_eventsdir.data)
             if flag < 0:
@@ -1044,8 +1042,8 @@ cdef _prepare_events(object eventsfn, int num_events):
     elif len(direction) != num_events:
         raise ValueError("'eventsfn.direction' length != 'num_events'.")
 
-    # add extra fields for _handle_events function
-    eventsfn._i_tmp = np.zeros(num_events, INT_TYPE)
+    # add extra fields for _handle_events function, root info is a C int
+    eventsfn._i_tmp = np.zeros(num_events, np.intc)
     eventsfn._i_cnt = np.zeros(num_events, INT_TYPE)
 
     eventsfn._i = []
@@ -1159,41 +1157,23 @@ def _check_options(options: dict) -> None:
         warn("'userdata' will be ignored since 'rhsfn' only has 3 args.")
 
     # method
-    method = options["method"]
-    if not isinstance(method, str):
-        raise TypeError("'method' must be type str.")
-
-    method = method.lower()
-    valid = {"adams", "bdf"}
-    if method not in valid:
-        raise ValueError(f"{method=} is invalid. Must be in {valid}.")
-
-    options["method"] = method  # store lowercase method after validation
+    method = _chk.check_str_choice(options, "method", {"adams", "bdf"})
 
     # first_step, min_step, max_step, rtol, atol
     _chk.check_time_steps(options)
     _chk.check_tolerances(options)
 
-    # linsolver    
-    linsolver = options["linsolver"]
-    if not isinstance(linsolver, str):
-        raise TypeError("'linsolver' must be type str.")
-    
+    # linsolver
     iterative = {"gmres", "bicgstab", "tfqmr"}
     direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
 
-    valid = iterative | direct
-    linsolver = linsolver.lower()
-    if linsolver not in valid:
-        raise ValueError(f"{linsolver=} is invalid. Must be in {valid}.")
+    linsolver = _chk.check_str_choice(options, "linsolver", iterative | direct)
 
     if "lapack" in linsolver and not config["SUNDIALS_BLAS_LAPACK_ENABLED"]:
         raise ValueError("Cannot use 'lapack*' solvers. LAPACK not enabled.")
 
     if linsolver == "sparse" and not config["SUNDIALS_SUPERLUMT_ENABLED"]:
         raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
-
-    options["linsolver"] = linsolver  # store lowercase after validation
 
     # lband
     lband = options["lband"]

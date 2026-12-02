@@ -28,6 +28,22 @@ def check_int(
         raise ValueError(f"'{name}' must be >= {low}.")
 
 
+def check_str_choice(options: dict, name: str, valid: set) -> str | None:
+    """Check a case-insensitive str option, and store it as lowercase."""
+    value = options[name]
+    if value is None and None in valid:
+        return None
+    elif not isinstance(value, str):
+        raise TypeError(f"'{name}' must be type str.")
+
+    value = value.lower()
+    if value not in valid:
+        raise ValueError(f"{name}={value!r} is invalid. Must be in {valid}.")
+
+    options[name] = value
+    return value
+
+
 def check_time_steps(options: dict) -> None:
     """Check 'first_step', 'min_step', and 'max_step'."""
     for name in ('first_step', 'min_step', 'max_step'):
