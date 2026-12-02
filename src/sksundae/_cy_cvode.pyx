@@ -1000,7 +1000,7 @@ cdef class CVODE:
 
         diff = np.diff(tspan)
         if not all(diff > 0) ^ all(diff < 0):
-            raise ValueError("'tspan' must stictly increase or decrease.")
+            raise ValueError("'tspan' must strictly increase or decrease.")
 
         if tspan.size > 2:
             soln = self._normal_solve(tspan, y0)
