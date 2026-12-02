@@ -34,7 +34,7 @@ from .ida._jactimes import IDAJacTimes
 
 
 # Messages shorted from documentation online:
-# https://sundials.readthedocs.io/en/latest/ida/Constants_link.html
+# https://sundials.readthedocs.io/en/latest/idas/Constants_link.html
 IDAMESSAGES = {
     0: "Successful function return.",
     1: "Reached specified tstop.",
@@ -67,6 +67,19 @@ IDAMESSAGES = {
     -27: "The Dky vector is NULL.",
     -28: "IDA experienced a vector operation error.",
     -29: "A SUNContext error occurred while initializing the solver.",
+    -30: "Quadratures were not initialized.",
+    -31: "The quadrature function had a non-recoverable error.",
+    -32: "The quadrature function failed on the first call.",
+    -33: "The quadrature function had repeated recoverable errors.",
+    -40: "Sensitivities were not initialized.",
+    -41: "The sensitivity residual function had a non-recoverable error.",
+    -42: "The sensitivity residual function had repeated recoverable errors.",
+    -43: "The sensitivity index is not valid.",
+    -50: "Sensitivity-dependent quadratures were not initialized.",
+    -51: "The quadrature sensitivity function had a non-recoverable error.",
+    -52: "The quadrature sensitivity function failed on the first call.",
+    -53: "The quadrature sensitivity function had repeated recoverable errors.",
+    -60: "The output time is too close to the initial time on the first step.",
     -99: "An unrecognized error occurred within the solver.",
 }
 
@@ -571,8 +584,8 @@ cdef class IDA:
     cdef _setup(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0,
                 np.ndarray[DTYPE_t, ndim=1] yp0):
 
-        # Enumerated steps below correspond to the SUNDIALS IDA documentation,
-        # available at https://sundials.readthedocs.io/en/latest/ida/Usage.
+        # Enumerated steps below correspond to the SUNDIALS IDAS documentation:
+        # https://sundials.readthedocs.io/en/latest/idas/Usage/SIM.html
 
         cdef int flag
         cdef np.ndarray np_eventsdir
@@ -613,7 +626,7 @@ cdef class IDA:
 
         # 6) Create nonlinear solver object (skip, use default Newton solver)
 
-        # 7) Create IDA object
+        # 7) Create IDAS object
         self.mem = IDACreate(self.ctx)
         if self.mem is NULL:
             raise MemoryError("IDACreate returned a NULL pointer for 'mem'.")
@@ -624,7 +637,7 @@ cdef class IDA:
         if flag < 0:
             raise RuntimeError("IDASetUserData - " + IDAMESSAGES[flag])
 
-        # 8) Initialize IDA solver
+        # 8) Initialize IDAS solver
         flag = IDAInit(self.mem, _resfn_wrapper, t0, self.yy, self.yp)
         if flag < 0:
             raise RuntimeError("IDAInit - " + IDAMESSAGES[flag])

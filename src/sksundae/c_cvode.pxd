@@ -1,7 +1,7 @@
 from .c_sundials cimport *  # Access to types
 
-# cvode.h
-cdef extern from "cvode/cvode.h":
+# cvodes.h
+cdef extern from "cvodes/cvodes.h":
 
     # user-supplied functions
     ctypedef int (*CVRhsFn)(sunrealtype t, N_Vector yy, N_Vector yp, void* data) except -1
@@ -61,8 +61,8 @@ cdef extern from "cvode/cvode.h":
     # free functions
     void CVodeFree(void** mem)
 
-# cvode_ls.h
-cdef extern from "cvode/cvode_ls.h":
+# cvodes_ls.h
+cdef extern from "cvodes/cvodes_ls.h":
 
     # user-supplied functions
     ctypedef int (*CVLsJacFn)(
