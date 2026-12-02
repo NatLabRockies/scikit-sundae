@@ -450,15 +450,12 @@ cdef class IDA:
         self._initialized = False
 
     cdef _create_linsolver(self):
-        iterative = {"gmres", "bicgstab", "tfqmr"}
-        direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
-
         linsolver = self._options["linsolver"]
 
         if "band" in linsolver:
             uband = <int> self._options["uband"]
             lband = <int> self._options["lband"]
-        elif linsolver in iterative:
+        elif linsolver in _chk.ITERATIVE:
             maxl = <int> self._options["krylov_dim"]
 
             precond = self._options["precond"]
@@ -496,7 +493,7 @@ cdef class IDA:
         elif linsolver == "tfqmr":
             self.LS = SUNLinSol_SPTFQMR(self.yy, prectype, maxl, self.ctx)
 
-        if (linsolver in direct) and (self.A is NULL):
+        if (linsolver in _chk.DIRECT) and (self.A is NULL):
             raise MemoryError("SUNMatrix constructor returned NULL.")
         elif self.LS is NULL:
             raise MemoryError("SUNLinSol constructor returned NULL.")
