@@ -78,6 +78,43 @@ def test_cvode_userdata():
     npt.assert_allclose(soln.y, ode_soln(soln.t, y0))
 
 
+def test_cvode_init_step():
+
+    def rhsfn(t, y, yp):  # works for any size
+        yp[:] = -y
+
+    solver = CVODE(rhsfn, rtol=1e-9, atol=1e-12)
+
+    soln = solver.init_step(0, [1, 2])
+    npt.assert_allclose(soln.y, [1, 2])
+
+    # re-initializing with a new problem size rebuilds the solver
+    soln = solver.init_step(0, [1, 2, 3])
+    npt.assert_allclose(soln.y, [1, 2, 3])
+
+    soln = solver.step(1)
+    npt.assert_allclose(soln.y, np.array([1, 2, 3])*np.exp(-1))
+
+
+def test_cvode_invalid_inputs():
+    y0 = np.array([1, 2])
+
+    solver = CVODE(ode)
+    _ = solver.init_step(0, y0)
+
+    with pytest.raises(ValueError):  # invalid method
+        _ = solver.step(10, method='invalid')
+
+    with pytest.raises(TypeError):  # invalid tstop
+        _ = solver.step(10, tstop='10')
+
+    with pytest.raises(ValueError, match='strictly'):  # tspan not monotonic
+        _ = solver.solve([0, 10, 5], y0)
+
+    with pytest.raises(ValueError, match='length'):  # tspan too short
+        _ = solver.solve([0], y0)
+
+
 def test_cvode_method():
     y0 = np.array([1, 2])
 
@@ -144,6 +181,12 @@ def test_cvode_constraints(sparsity):
     soln = solver.step(10)
     assert not soln.success
 
+    soln = solver.solve(np.linspace(0, 10, 11), y0)  # normal solve
+    assert not soln.success
+
+    soln = solver.solve([0, 10], y0)  # onestep solve
+    assert not soln.success
+
     # can satisfy constraints
     solver = CVODE(ode, rtol=1e-9, atol=1e-12, constraints_idx=[0, 1],
                    constraints_type=[2, 2], sparsity=sparsity)
@@ -202,6 +245,41 @@ def test_cvode_eventsfn():
     assert soln.i_events is None  # event didn't trigger
     assert soln.t_events is None
     assert soln.y_events is None
+
+
+@pytest.mark.parametrize('tspan', [np.linspace(0, 10, 11), np.array([0, 10])])
+def test_cvode_eventsfn_counts(tspan):
+    y0 = np.array([1, 2])
+
+    def eventsfn(t, y, events):
+        events[0] = np.cos(t)  # zero at pi/2, 3pi/2, 5pi/2, ...
+
+    eventsfn.terminal = [2]  # stop at the second event
+
+    solver = CVODE(ode, rtol=1e-9, atol=1e-12, eventsfn=eventsfn,
+                   num_events=1)
+
+    soln = solver.solve(tspan, y0)
+    npt.assert_allclose(soln.t_events, [np.pi/2, 3*np.pi/2])
+    npt.assert_allclose(soln.i_events, [[-1], [1]])  # decrease, increase
+    npt.assert_allclose(soln.t[-1], 3*np.pi/2)  # first event wasn't terminal
+
+
+def test_cvode_eventsfn_step():
+    y0 = np.array([1, 2])
+
+    def eventsfn(t, y, events):
+        events[0] = y[0] - 1.55
+
+    solver = CVODE(ode, rtol=1e-9, atol=1e-12, eventsfn=eventsfn,
+                   num_events=1)
+
+    _ = solver.init_step(0, y0)
+    soln = solver.step(10)
+    assert soln.status == 2  # stopped at an event
+    npt.assert_allclose(soln.t, 5.5)
+    npt.assert_allclose(soln.t_events, [soln.t])
+    npt.assert_allclose(soln.y_events, [soln.y])
 
 
 @pytest.mark.parametrize('linsolver', ['dense', 'band'])

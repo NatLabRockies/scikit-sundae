@@ -843,8 +843,8 @@ cdef class CVODE:
                 stop = _handle_events(self.mem, self.aux, tt, yy_tmp)
             elif flag == CV_TSTOP_RETURN:
                 stop = 1
-            elif ind == len(tspan) - 1:
-                stop = 1
+            elif ind == len(tspan) - 1:  # safety net, tspan[-1] is tstop
+                stop = 1  # pragma: no cover
             elif flag < 0:
                 stop = 1
 
@@ -991,16 +991,17 @@ cdef class CVODE:
         tspan = np.asarray(tspan, DTYPE)
         y0 = np.asarray(y0, DTYPE)
 
+        if tspan.size < 2:
+            raise ValueError("'tspan' length must be >= 2.")
+
         diff = np.diff(tspan)
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
         if tspan.size > 2:
             soln = self._normal_solve(tspan, y0)
-        elif tspan.size == 2:
-            soln = self._onestep_solve(tspan, y0)
         else:
-            raise ValueError("'tspan' length must be >= 2.")
+            soln = self._onestep_solve(tspan, y0)
 
         self._initialized = False 
 

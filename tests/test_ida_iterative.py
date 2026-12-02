@@ -185,6 +185,35 @@ def test_w_jactimes_solve(linsolver):
     assert soln.success
 
 
+def test_jactimes_jvsolve_called():
+    tspan = np.linspace(0, 10, 11)
+    y0 = np.array([1, 2])
+    yp0 = np.array([0.1, 2])
+
+    # The 'jvdae' solution is linear in time, which BDF methods integrate
+    # exactly, so its Krylov iterations never need Jacobian-vector products.
+    # Use an exponential ODE so that 'jvsolvefn' is actually called.
+    def ode(t, y, yp, res):
+        res[0] = yp[0] - 0.1
+        res[1] = yp[1] - y[1]
+
+    log = []
+
+    def jvsolvefn(t, y, yp, res, v, Jv, cj):
+        log.append('jvsolvefn called.')
+        Jv[:] = np.array([[cj, 0], [0, cj - 1]]).dot(v)
+
+    jactimes = IDAJacTimes(None, jvsolvefn)
+
+    solver = IDA(ode, rtol=1e-9, atol=1e-12, linsolver='gmres',
+                 jactimes=jactimes)
+
+    soln = solver.solve(tspan, y0, yp0)
+    npt.assert_allclose(soln.y[:, 0], 0.1*soln.t + y0[0])
+    npt.assert_allclose(soln.y[:, 1], y0[1]*np.exp(soln.t), rtol=1e-6)
+    assert 'jvsolvefn called.' in log
+
+
 def test_readonly_arrays_precond():
     tspan = np.logspace(-6, 6, 50)
     y0 = np.array([1, 0, 0])

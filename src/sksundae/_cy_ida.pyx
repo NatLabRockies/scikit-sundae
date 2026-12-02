@@ -810,7 +810,7 @@ cdef class IDA:
 
             flag = IDAGetConsistentIC(self.mem, self.yy, self.yp)
             if PyErr_Occurred():
-                _pyerr_handler()
+                _pyerr_handler()  # pragma: no cover (no user callbacks)
             elif flag < 0:
                 raise RuntimeError("IDAGetConsistentIC - " + IDAMESSAGES[flag])
 
@@ -928,8 +928,8 @@ cdef class IDA:
                 stop = _handle_events(self.mem, self.aux, tt, yy_tmp, yp_tmp)
             elif flag == IDA_TSTOP_RETURN:
                 stop = 1
-            elif ind == len(tspan) - 1:
-                stop = 1
+            elif ind == len(tspan) - 1:  # safety net, tspan[-1] is tstop
+                stop = 1  # pragma: no cover
             elif flag < 0:
                 stop = 1
 
@@ -1087,16 +1087,17 @@ cdef class IDA:
         y0 = np.asarray(y0, DTYPE)
         yp0 = np.asarray(yp0, DTYPE)
 
+        if tspan.size < 2:
+            raise ValueError("'tspan' length must be >= 2.")
+
         diff = np.diff(tspan)
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
         if tspan.size > 2:
             soln = self._normal_solve(tspan, y0, yp0)
-        elif tspan.size == 2:
-            soln = self._onestep_solve(tspan, y0, yp0)
         else:
-            raise ValueError("'tspan' length must be >= 2.")
+            soln = self._onestep_solve(tspan, y0, yp0)
 
         self._initialized = False 
 
