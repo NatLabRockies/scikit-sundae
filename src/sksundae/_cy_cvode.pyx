@@ -422,8 +422,10 @@ cdef class CVODE:
         
         self._options.update(options)
 
-        method = options.get("method", "").lower()
-        if method == "adams" and "max_order" not in options:
+        method = options.get("method", "")
+        if not isinstance(method, str):
+            raise TypeError("'method' must be type str.")
+        if method.lower() == "adams" and "max_order" not in options:
             self._options["max_order"] = 12
 
         _check_options(self._options)
@@ -434,7 +436,7 @@ cdef class CVODE:
         iterative = {"gmres", "bicgstab", "tfqmr"}
         direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
 
-        linsolver = self._options["linsolver"].lower()
+        linsolver = self._options["linsolver"]
 
         if "band" in linsolver:
             uband = <int> self._options["uband"]
@@ -575,9 +577,9 @@ cdef class CVODE:
         y0_tmp[:] = y0
 
         # 5) Create CVODE object
-        if self._options["method"].lower() == "adams":
+        if self._options["method"] == "adams":
             method = CV_ADAMS
-        elif self._options["method"].lower() == "bdf":
+        elif self._options["method"] == "bdf":
             method = CV_BDF
 
         self.mem = CVodeCreate(method, self.ctx)
@@ -617,27 +619,21 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeSetJacFn - " + LSMESSAGES[flag])
 
-        if self.aux.precond is None:
-            pass
-        elif self.aux.precond.setupfn is None:
-            flag = CVodeSetPreconditioner(self.mem, NULL, _psolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("CVodeSetPrecond - " + LSMESSAGES[flag])
-        else:
-            flag = CVodeSetPreconditioner(self.mem, _psetup_wrapper,
-                                          _psolve_wrapper)
+        cdef CVLsPrecSetupFn _psetup = NULL
+        if self.aux.precond is not None:
+            if self.aux.precond.setupfn is not None:
+                _psetup = _psetup_wrapper
+            
+            flag = CVodeSetPreconditioner(self.mem, _psetup, _psolve_wrapper)
             if flag < 0:
                 raise RuntimeError("CVodeSetPrecond - " + LSMESSAGES[flag])
 
-        if self.aux.jactimes is None:
-            pass
-        elif self.aux.jactimes.setupfn is None:
-            flag = CVodeSetJacTimes(self.mem, NULL, _jvsolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("CVodeSetJacTimes - " + LSMESSAGES[flag])
-        else:
-            flag = CVodeSetJacTimes(self.mem, _jvsetup_wrapper,
-                                    _jvsolve_wrapper)
+        cdef CVLsJacTimesSetupFn _jvsetup = NULL
+        if self.aux.jactimes is not None:
+            if self.aux.jactimes.setupfn is not None:
+                _jvsetup = _jvsetup_wrapper
+            
+            flag = CVodeSetJacTimes(self.mem, _jvsetup, _jvsolve_wrapper)
             if flag < 0:
                 raise RuntimeError("CVodeSetJacTimes - " + LSMESSAGES[flag])
 
@@ -1129,7 +1125,7 @@ def _check_signature(name: str, func: Callable, expected: tuple[int]) -> int:
     if has_args or has_kwargs:
         raise ValueError(f"'{name}' cannot include *args or **kwargs.")
 
-    if name == "resfn" and len(parameters) not in expected:
+    if name == "rhsfn" and len(parameters) not in expected:
         raise ValueError(f"'{name}' has an invalid signature. It must only"
                           " have 3 (w/o userdata) or 4 (w/ userdata) args.")
     elif len(parameters) not in expected:
@@ -1162,12 +1158,16 @@ def _check_options(options: dict) -> None:
         warn("'userdata' will be ignored since 'rhsfn' only has 3 args.")
 
     # method
-    valid = {"adams", "bdf"}
-    method = options["method"].lower()
+    method = options["method"]
     if not isinstance(method, str):
         raise TypeError("'method' must be type str.")
-    elif method not in valid:
+
+    method = method.lower()
+    valid = {"adams", "bdf"}
+    if method not in valid:
         raise ValueError(f"{method=} is invalid. Must be in {valid}.")
+
+    options["method"] = method  # store lowercase method after validation
     
     # first_step
     if not isinstance(options["first_step"], Real):
@@ -1186,7 +1186,7 @@ def _check_options(options: dict) -> None:
         raise TypeError("'max_step' must be type float.")
     elif options["max_step"] < 0.:
         raise ValueError("'max_step' must be positive or zero.")
-    elif options["max_step"] < options["min_step"]:
+    elif 0. < options["max_step"] < options["min_step"]:
         raise ValueError("'max_step' cannot be smaller than 'min_step'.")
 
     # rtol
@@ -1201,16 +1201,17 @@ def _check_options(options: dict) -> None:
     elif not all(isinstance(x, Real) for x in options["atol"]):
         raise TypeError("When iterable, all 'atol' values must be float.")
 
-    # linsolver
-    iterative = {"gmres", "bicgstab", "tfqmr"}
-    direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
-    
-    valid = iterative | direct
-
-    linsolver = options["linsolver"].lower()
+    # linsolver    
+    linsolver = options["linsolver"]
     if not isinstance(linsolver, str):
         raise TypeError("'linsolver' must be type str.")
-    elif linsolver not in valid:
+    
+    iterative = {"gmres", "bicgstab", "tfqmr"}
+    direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
+
+    valid = iterative | direct
+    linsolver = linsolver.lower()
+    if linsolver not in valid:
         raise ValueError(f"{linsolver=} is invalid. Must be in {valid}.")
 
     if "lapack" in linsolver and not config["SUNDIALS_BLAS_LAPACK_ENABLED"]:
@@ -1218,6 +1219,8 @@ def _check_options(options: dict) -> None:
 
     if linsolver == "sparse" and not config["SUNDIALS_SUPERLUMT_ENABLED"]:
         raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
+
+    options["linsolver"] = linsolver  # store lowercase after validation
 
     # lband
     lband = options["lband"]

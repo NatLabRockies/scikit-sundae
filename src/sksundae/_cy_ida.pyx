@@ -454,7 +454,7 @@ cdef class IDA:
         iterative = {"gmres", "bicgstab", "tfqmr"}
         direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
 
-        linsolver = self._options["linsolver"].lower()
+        linsolver = self._options["linsolver"]
 
         if "band" in linsolver:
             uband = <int> self._options["uband"]
@@ -654,26 +654,21 @@ cdef class IDA:
             if flag < 0:
                 raise RuntimeError("IDASetJacFn - " + LSMESSAGES[flag])
 
-        if self.aux.precond is None:
-            pass
-        elif self.aux.precond.setupfn is None:
-            flag = IDASetPreconditioner(self.mem, NULL, _psolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("IDASetPrecond - " + LSMESSAGES[flag])
-        else:
-            flag = IDASetPreconditioner(self.mem, _psetup_wrapper,
-                                        _psolve_wrapper)
+        cdef IDALsPrecSetupFn _psetup = NULL
+        if self.aux.precond is not None:
+            if self.aux.precond.setupfn is not None:
+                _psetup = _psetup_wrapper
+
+            flag = IDASetPreconditioner(self.mem, _psetup, _psolve_wrapper)
             if flag < 0:
                 raise RuntimeError("IDASetPrecond - " + LSMESSAGES[flag])
 
-        if self.aux.jactimes is None:
-            pass
-        elif self.aux.jactimes.setupfn is None:
-            flag = IDASetJacTimes(self.mem, NULL, _jvsolve_wrapper)
-            if flag < 0:
-                raise RuntimeError("IDASetJacTimes - " + LSMESSAGES[flag])
-        else:
-            flag = IDASetJacTimes(self.mem, _jvsetup_wrapper, _jvsolve_wrapper)
+        cdef IDALsJacTimesSetupFn _jvsetup = NULL
+        if self.aux.jactimes is not None:
+            if self.aux.jactimes.setupfn is not None:
+                _jvsetup = _jvsetup_wrapper
+
+            flag = IDASetJacTimes(self.mem, _jvsetup, _jvsolve_wrapper)
             if flag < 0:
                 raise RuntimeError("IDASetJacTimes - " + LSMESSAGES[flag])
 
@@ -1302,7 +1297,7 @@ def _check_options(options: dict) -> None:
         raise TypeError("'max_step' must be type float.")
     elif options["max_step"] < 0.:
         raise ValueError("'max_step' must be positive or zero.")
-    elif options["max_step"] < options["min_step"]:
+    elif 0. < options["max_step"] < options["min_step"]:
         raise ValueError("'max_step' cannot be smaller than 'min_step'.")
 
     # rtol
@@ -1318,15 +1313,16 @@ def _check_options(options: dict) -> None:
         raise TypeError("When iterable, all 'atol' values must be float.")
 
     # linsolver
+    linsolver = options["linsolver"]
+    if not isinstance(linsolver, str):
+        raise TypeError("'linsolver' must be type str.")
+
     iterative = {"gmres", "bicgstab", "tfqmr"}
     direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
     
     valid = iterative | direct
-
-    linsolver = options["linsolver"].lower()
-    if not isinstance(linsolver, str):
-        raise TypeError("'linsolver' must be type str.")
-    elif linsolver not in valid:
+    linsolver = linsolver.lower()
+    if linsolver not in valid:
         raise ValueError(f"{linsolver=} is invalid. Must be in {valid}.")
 
     if "lapack" in linsolver and not config["SUNDIALS_BLAS_LAPACK_ENABLED"]:
@@ -1334,6 +1330,8 @@ def _check_options(options: dict) -> None:
 
     if linsolver == "sparse" and not config["SUNDIALS_SUPERLUMT_ENABLED"]:
         raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
+
+    options["linsolver"] = linsolver  # store lowercase after validation
 
     # lband
     lband = options["lband"]
