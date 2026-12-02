@@ -29,6 +29,7 @@ from ._cy_common cimport *
 from ._cy_common import DTYPE, INT_TYPE, config  # Python precisions/config
 
 # Local python dependencies
+from . import _checks as _chk
 from .utils import RichResult
 from .cvode._precond import CVODEPrecond
 from .cvode._jactimes import CVODEJacTimes
@@ -1168,38 +1169,10 @@ def _check_options(options: dict) -> None:
         raise ValueError(f"{method=} is invalid. Must be in {valid}.")
 
     options["method"] = method  # store lowercase method after validation
-    
-    # first_step
-    if not isinstance(options["first_step"], Real):
-        raise TypeError("'first_step' must be type float.")
-    elif options["first_step"] < 0.:
-        raise ValueError("'first_step' must be positive or zero.")
-        
-    # min_step
-    if not isinstance(options["min_step"], Real):
-        raise TypeError("'min_step' must be type float.")
-    elif options["min_step"] < 0.:
-        raise ValueError("'min_step' must be positive or zero.")
 
-    # max_step
-    if not isinstance(options["max_step"], Real):
-        raise TypeError("'max_step' must be type float.")
-    elif options["max_step"] < 0.:
-        raise ValueError("'max_step' must be positive or zero.")
-    elif 0. < options["max_step"] < options["min_step"]:
-        raise ValueError("'max_step' cannot be smaller than 'min_step'.")
-
-    # rtol
-    if not isinstance(options["rtol"], Real):
-        raise TypeError("'rtol' must be type float.")
-
-    # atol
-    if isinstance(options["atol"], Real):
-        pass
-    elif not isinstance(options["atol"], Iterable):
-        raise TypeError("'atol' must be type float or Iterable[float].")
-    elif not all(isinstance(x, Real) for x in options["atol"]):
-        raise TypeError("When iterable, all 'atol' values must be float.")
+    # first_step, min_step, max_step, rtol, atol
+    _chk.check_time_steps(options)
+    _chk.check_tolerances(options)
 
     # linsolver    
     linsolver = options["linsolver"]
@@ -1306,34 +1279,11 @@ def _check_options(options: dict) -> None:
     elif linsolver != "sparse" and nthreads is not None:
         warn("Ignoring 'nthreads' since 'linsolver' is not 'sparse'.")
 
-    # max_order
-    if method == "bdf":
-        max_allowed = 5
-    elif method == "adams":
-        max_allowed = 12
-
-    if not isinstance(options["max_order"], Integral):
-        raise TypeError("'max_order' must be type int.")
-    elif options["max_order"] < 1 or options["max_order"] > max_allowed:
-        raise ValueError(f"'max_order' must be in range [1, {max_allowed}].")
-
-    # max_num_steps
-    if not isinstance(options["max_num_steps"], Integral):
-        raise TypeError("'max_num_steps' must be type int.")
-    elif not options["max_num_steps"] > 0:
-        raise ValueError("'max_num_steps' must be > 0.")
-
-    # max_nonlin_iters
-    if not isinstance(options["max_nonlin_iters"], Integral):
-        raise TypeError("'max_nonlin_iters' must be type int.")
-    elif not options["max_nonlin_iters"] > 0:
-        raise ValueError("'max_nonlin_iters' must be > 0.")
-
-    # max_conv_fails
-    if not isinstance(options["max_conv_fails"], Integral):
-        raise TypeError("'max_conv_fails' must be type int.")
-    elif not options["max_conv_fails"] > 0:
-        raise ValueError("'max_conv_fails' must be > 0.")
+    # max_order, max_num_steps, max_nonlin_iters, max_conv_fails
+    max_allowed = 5 if method == "bdf" else 12
+    _chk.check_int(options, "max_order", low=1, high=max_allowed)
+    for name in ("max_num_steps", "max_nonlin_iters", "max_conv_fails"):
+        _chk.check_int(options, name, low=1)
 
     # constraints_idx
     constraints_idx = options["constraints_idx"]
