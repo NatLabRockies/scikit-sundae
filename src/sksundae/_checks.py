@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import os
+
+from warnings import warn
 from typing import Iterable
 from numbers import Integral, Real
+
+import numpy as np
+from scipy import sparse as sp
+
+from ._cy_common import config
+
+ITERATIVE = {'gmres', 'bicgstab', 'tfqmr'}
+DIRECT = {'dense', 'lapackdense', 'band', 'lapackband', 'sparse'}
 
 
 def check_real(options: dict, name: str, low: float = None) -> None:
@@ -65,3 +76,81 @@ def check_tolerances(options: dict) -> None:
         raise TypeError("'atol' must be type float or Iterable[float].")
     elif not all(isinstance(x, Real) for x in atol):
         raise TypeError("When iterable, all 'atol' values must be float.")
+
+
+def check_linsolver(options: dict) -> None:
+    """
+    Check 'linsolver' and its related options: 'lband', 'uband', 'sparsity',
+    'nthreads', and 'krylov_dim'. Stores a lowercase 'linsolver', 'sparsity'
+    in CSC format, and the defaults for 'nthreads' and 'krylov_dim'.
+
+    """
+    linsolver = check_str_choice(options, 'linsolver', ITERATIVE | DIRECT)
+
+    if 'lapack' in linsolver and not config['SUNDIALS_BLAS_LAPACK_ENABLED']:
+        raise ValueError("Cannot use 'lapack*' solvers. LAPACK not enabled.")
+
+    if linsolver == 'sparse' and not config['SUNDIALS_SUPERLUMT_ENABLED']:
+        raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
+
+    # lband, uband
+    for name in ('lband', 'uband'):
+        if options[name] is not None:
+            check_int(options, name, low=0)
+
+    bands = (options['lband'], options['uband'])
+    if 'band' in linsolver and None in bands:
+        raise ValueError("banded solvers require integer 'lband', 'uband'.")
+    elif 'band' not in linsolver and bands != (None, None):
+        warn("Ignoring 'lband', 'uband' since 'linsolver' is not banded.")
+
+    # sparsity, stored in CSC format
+    sparsity = options['sparsity']
+    if sparsity is None:
+        pass
+    elif sp.issparse(sparsity) or isinstance(sparsity, np.ndarray):
+        sparsity = options['sparsity'] = sp.csc_matrix(sparsity)
+    else:
+        raise TypeError(
+            "'sparsity' must be either a sparse scipy matrix or a"
+            " 2D numpy array."
+        )
+
+    if sparsity is not None and sparsity.shape[0] != sparsity.shape[1]:
+        raise ValueError("'sparsity' must be a square matrix.")
+    elif sparsity is not None and linsolver in ITERATIVE:
+        raise ValueError(
+            "'sparsity' is not compatible with iterative linear"
+            f" solvers: {ITERATIVE}."
+        )
+    elif sparsity is None and linsolver == 'sparse':
+        raise ValueError("'sparse' solver requires 'sparsity' not be None.")
+
+    # nthreads: None or 0 use one thread, < 0 or > cpu count use all cores
+    nthreads = options['nthreads']
+    if linsolver == 'sparse' and nthreads is None:
+        options['nthreads'] = 1
+    elif linsolver == 'sparse':
+        check_int(options, 'nthreads')
+
+        ncpu_cores = os.cpu_count()
+        if nthreads == 0:
+            options['nthreads'] = 1
+        elif nthreads < 0 or nthreads > ncpu_cores:
+            options['nthreads'] = ncpu_cores
+
+    elif nthreads is not None:
+        warn("Ignoring 'nthreads' since 'linsolver' is not 'sparse'.")
+
+    # krylov_dim: None or <= 0 use the default (5)
+    krylov_dim = options['krylov_dim']
+    if linsolver in ITERATIVE and krylov_dim is None:
+        options['krylov_dim'] = 5
+    elif linsolver in ITERATIVE:
+        check_int(options, 'krylov_dim')
+
+        if krylov_dim <= 0:
+            options['krylov_dim'] = 5
+
+    elif krylov_dim is not None:
+        warn("Ignoring 'krylov_dim' since 'linsolver' is not iterative.")

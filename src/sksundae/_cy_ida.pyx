@@ -2,7 +2,6 @@
 # cython: embedsignature=True, embeddedsignature.format='python'
 
 # Standard library
-import os
 import inspect
 
 from warnings import warn
@@ -13,7 +12,6 @@ from typing import Callable, Iterable
 import numpy as np
 cimport numpy as np
 
-from scipy import sparse as sp
 from scipy.optimize._numdiff import group_columns
 from cpython.exc cimport PyErr_Occurred
 
@@ -26,7 +24,7 @@ from .c_sunlinsol cimport *
 
 # Internal cdef headers
 from ._cy_common cimport *
-from ._cy_common import DTYPE, INT_TYPE, config  # Python precisions/config
+from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
 from . import _checks as _chk
@@ -1278,101 +1276,11 @@ def _check_options(options: dict) -> None:
     _chk.check_time_steps(options)
     _chk.check_tolerances(options)
 
-    # linsolver
-    iterative = {"gmres", "bicgstab", "tfqmr"}
-    direct = {"dense", "lapackdense", "band", "lapackband", "sparse"}
+    # linsolver, lband, uband, sparsity, nthreads, krylov_dim
+    _chk.check_linsolver(options)
 
-    linsolver = _chk.check_str_choice(options, "linsolver", iterative | direct)
-
-    if "lapack" in linsolver and not config["SUNDIALS_BLAS_LAPACK_ENABLED"]:
-        raise ValueError("Cannot use 'lapack*' solvers. LAPACK not enabled.")
-
-    if linsolver == "sparse" and not config["SUNDIALS_SUPERLUMT_ENABLED"]:
-        raise ValueError("Cannot use 'sparse' solver. SuperLU_MT not enabled.")
-
-    # lband
-    lband = options["lband"]
-    if lband is None:
-        pass
-    elif not isinstance(lband, Integral):
-        raise TypeError("'lband' must be type int.")
-    elif lband < 0:
-        raise ValueError("'lband' must be positive or zero.")
-
-    # uband
-    uband = options["uband"]
-    if uband is None:
-        pass
-    elif not isinstance(uband, Integral):
-        raise TypeError("'uband' must be type int.")
-    elif uband < 0:
-        raise ValueError("'uband' must be positive or zero.")
-
-    # sparsity
-    sparsity = options["sparsity"]
-    if sparsity is None:
-        pass 
-    elif sp.issparse(sparsity):
-        sparsity = sparsity.tocsc()
-    elif isinstance(sparsity, np.ndarray):
-        sparsity = sp.csc_matrix(sparsity)
-    else:
-        raise TypeError("'sparsity' must be either a sparse scipy matrix or a"
-                        " 2D numpy array.")
-
-    if sparsity is None:
-        pass
-    elif sparsity.shape[0] != sparsity.shape[1]:
-        raise ValueError("'sparsity' must be a square matrix.")
-
-    if (linsolver in iterative) and (sparsity is not None):
-        raise ValueError("'sparsity' is not compatible with iterative linear"
-                         f" solvers: {iterative}.")
-
-    options["sparsity"] = sparsity  # save update to CSC sparse, if done
-
-    # nthreads
-    ncpu_cores = os.cpu_count()
-    nthreads = options["nthreads"]
-    if linsolver == "sparse" and sparsity is not None:
-        if nthreads is None:
-            nthreads = 1
-        elif not isinstance(nthreads, Integral):
-            raise TypeError("'nthreads' must be type int.")
-        elif nthreads == 0:
-            nthreads = 1
-        elif nthreads <= -1 or nthreads > ncpu_cores:
-            nthreads = ncpu_cores
-
-        options["nthreads"] = nthreads  # save defaults update, if done
-
-    # krylov_dim
-    krylov_dim = options["krylov_dim"]
-    if linsolver in iterative:
-        if krylov_dim is None:
-            krylov_dim = 5
-        elif not isinstance(krylov_dim, Integral):
-            raise TypeError("'krylov_dim' must be type int.")
-        elif krylov_dim <= 0:
-            krylov_dim = 5
-
-        options["krylov_dim"] = krylov_dim  # save defaults update, if done
-
-    elif (linsolver in direct) and (krylov_dim is not None):
-        warn("Ignoring 'krylov_dim' since 'linsolver' is not iterative.")
-
-    # consistency between linsolver and lband/uband
-    if ("band" in linsolver) and (lband is None or uband is None):
-        raise ValueError("banded solvers requires integer 'lband', 'uband'.")
-    elif ("band" not in linsolver) and (lband is not None or uband is not None):
-        warn("Ignoring 'lband', 'uband' since 'linsolver' is not banded.")
-
-    # consistency between linsolver and sparsity/nthreads
-    if linsolver == "sparse" and sparsity is None:
-        raise ValueError("'sparse' solver requires 'sparsity' not be None.")
-
-    elif linsolver != "sparse" and nthreads is not None:
-        warn("Ignoring 'nthreads' since 'linsolver' is not 'sparse'.")
+    iterative, direct = _chk.ITERATIVE, _chk.DIRECT
+    linsolver, sparsity = options["linsolver"], options["sparsity"]
 
     # max_order, max_num_steps, max_nonlin_iters, max_conv_fails
     _chk.check_int(options, "max_order", low=1, high=5)
