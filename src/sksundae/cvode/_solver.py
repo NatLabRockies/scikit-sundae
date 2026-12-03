@@ -121,13 +121,21 @@ class CVODE:
             any function in Python, after it has been defined.
         num_events : int, optional
             Number of events to track. The default is 0.
+        quadfn : Callable or None, optional
+            Quadrature function with signature `q(t, y, qdot[, userdata])`.
+            Fills `qdot` with the integrands `q(t) = q0 + int(qdot dt)`. If
+            None (default), no quadratures are tracked. Requires 'num_quads' be
+            set when not None. See the notes for more information.
+        num_quads : int, optional
+            Number of quadratures to track. The default is 0.
         jacfn : Callable or None, optional
             Jacobian function like `J(t, y, yp, JJ[, userdata])`. Fills the
             pre-allocated memory for `JJ` with values defined by the Jacobian
             `JJ[i,j] = dyp_i/dy_j`. An internal finite difference method is
             applied when None (default). Note that the template for `JJ` is
             determined by the linear solver choice: a 1D array for 'sparse' or
-            2D array for 'dense' and 'band'. See the notes for more information.
+            2D array for 'dense' and 'band'. Only compatible with matrix-based
+            linear solvers. See the notes for more information.
         precond : CVODEPrecond or None, optional
             Preconditioner functions. Only compatible with iterative linear
             solvers. Must be an instance of CVODEPrecond if not None (default).
@@ -160,14 +168,21 @@ class CVODE:
 
         When any user-defined function requires data outside of their normal
         arguments, you can supply optional 'userdata'. When given, 'userdata'
-        must appear in ALL function signatures ('rhsfn', 'eventsfn', 'jacfn',
-        'precond', and 'jactimes') even if it is not used in all functions. Of
-        course this does not apply to functions that are provided as `None`.
+        must appear in ALL function signatures ('rhsfn', 'eventsfn', 'quadfn',
+        'jacfn', 'precond', and 'jactimes') even if it is not used in all
+        functions. This does not apply to functions that are provided as `None`.
         Note that 'userdata' only takes up one argument position; however,
         'userdata' can be any Python object. Therefore, to pass more than one
         extra argument you should pack all data into a single tuple, dict,
         dataclass, etc. and pass them all together as 'userdata'. The data can
         be unpacked as needed within the functions.
+
+        Quadratures integrate extra quantities alongside the solution without
+        adding them as states, e.g., cumulative energy or throughput. Filling
+        `qdot` in 'quadfn' gives the integrands, and the integrated values are
+        reported in the 'q' output. Quadratures are not included in the error
+        control. If their accuracy is important, tighten 'rtol' and 'atol' or
+        add the integrals as states instead.
 
         When using user-denfined Jacobians supplied via 'jacfn', the allocated
         memory for `JJ` depends on the chosen linear solver. For the 'dense' and

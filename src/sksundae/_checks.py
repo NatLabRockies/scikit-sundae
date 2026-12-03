@@ -194,8 +194,7 @@ def check_constraints(options: dict) -> None:
         )
     elif idx is not None and len(idx) != len(types):
         raise ValueError(
-            "'constraints_idx' and 'constraints_type' lengths must be the"
-            " same."
+            "'constraints_idx' and 'constraints_type' lengths must be the same."
         )
 
 
@@ -203,8 +202,17 @@ def check_event_attrs(options: dict) -> None:
     """Check optional 'eventsfn.terminal' and 'eventsfn.direction' values."""
     eventsfn = options['eventsfn']
     num_events = options['num_events']
-    if eventsfn is None:
+
+    # consistency between eventsfn and num_events
+    if eventsfn and not num_events:
+        raise ValueError("'num_events' cannot be 0 if 'eventsfn' is set.")
+    elif num_events and not eventsfn:
+        warn("'num_events' will be ignored since 'eventsfn' is not set.")
+
+    if eventsfn is None:  # no events function, nothing else to check
         return
+
+    check_int(options, 'num_events', low=0)
 
     # terminal, defaults to all True
     terminal = getattr(eventsfn, 'terminal', [True] * num_events)
@@ -231,3 +239,20 @@ def check_event_attrs(options: dict) -> None:
         )
     elif len(direction) != num_events:
         raise ValueError("'eventsfn.direction' length != 'num_events'.")
+
+
+def check_quads(options: dict) -> None:
+    """Check 'num_quads' and its consistency with 'quadfn'."""
+    quadfn = options['quadfn']
+    num_quads = options['num_quads']
+
+    # consistency between quadfn and num_quads
+    if quadfn is not None and not num_quads:
+        raise ValueError("'num_quads' cannot be 0 if 'quadfn' is set.")
+    elif num_quads and quadfn is None:
+        warn("'num_quads' will be ignored since 'quadfn' is not set.")
+
+    if quadfn is None:  # no quadrature function, nothing else to check
+        return
+
+    check_int(options, 'num_quads', low=0)

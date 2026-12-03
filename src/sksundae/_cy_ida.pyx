@@ -471,6 +471,8 @@ cdef class IDA:
             "constraints_type": None,
             "eventsfn": None,
             "num_events": 0,
+            "quadfn": None,
+            "num_quads": 0,
             "jacfn": None,
             "precond": None,
             "jactimes": None,
@@ -1170,7 +1172,9 @@ def _check_options(options: dict) -> None:
     # constraints_idx, constraints_type
     _chk.check_constraints(options)
 
-    # eventsfn
+    # eventsfn (w/ terminal, direction) and num_events
+    _chk.check_event_attrs(options)
+
     eventsfn = options["eventsfn"]
     if eventsfn is None:
         pass
@@ -1180,24 +1184,18 @@ def _check_options(options: dict) -> None:
         expected = (4 + with_userdata,)
         _ = _check_signature("eventsfn", eventsfn, expected)
 
-    # num_events
-    num_events = options["num_events"]    
-    if num_events == 0:
+    # quadfn and num_quads
+    _chk.check_quads(options)
+
+    quadfn = options["quadfn"]
+    if quadfn is None:
         pass
-    elif not isinstance(num_events, Integral):
-        raise TypeError("'num_events' must be type int.")
-    elif num_events < 0:
-        raise ValueError("'num_events' must be positive or zero.")
+    elif not isinstance(quadfn, Callable):
+        raise TypeError("'quadfn' must be type Callable.")
+    else:
+        expected = (4 + with_userdata,)
+        _ = _check_signature("quadfn", quadfn, expected)
 
-    # consistency between eventsfn and num_events
-    if eventsfn and not num_events:
-        raise ValueError("'num_events' cannot be 0 if 'eventsfn' is set.")
-    elif num_events and not eventsfn:
-        warn("'num_events' will be ignored since 'eventsfn' is not set.")
-
-    # eventsfn.terminal and eventsfn.direction, if eventsfn is not None
-    _chk.check_event_attrs(options)
-        
     # jacfn
     jacfn = options["jacfn"]
     if jacfn is None:

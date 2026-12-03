@@ -20,6 +20,10 @@ def jvsolvefn(t, y, yp, res, v, Jv, cj):
     Jv[:] = v
 
 
+def quadfn(t, y, yp, qdot):
+    qdot[0] = y[0]
+
+
 def make_eventsfn(**attrs):
     def eventsfn(t, y, yp, events):
         events[0] = y[0] - 1.55
@@ -58,6 +62,8 @@ invalid_types = [
     {'eventsfn': make_eventsfn(terminal=True), 'num_events': 1},
     {'eventsfn': make_eventsfn(terminal=['a']), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=1), 'num_events': 1},
+    {'quadfn': 'quadfn', 'num_quads': 1},
+    {'quadfn': quadfn, 'num_quads': 1.5},
     {'jacfn': 'jacfn'},
     {'linsolver': 'gmres', 'precond': 'precond'},
     {'linsolver': 'gmres', 'jactimes': 'jactimes'},
@@ -98,6 +104,9 @@ invalid_values = [
     {'eventsfn': make_eventsfn(terminal=[True] * 2), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=[2]), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=[0] * 2), 'num_events': 1},
+    {'quadfn': quadfn},
+    {'quadfn': quadfn, 'num_quads': -1},
+    {'quadfn': lambda t, y, qdot: None, 'num_quads': 1},
     {'precond': IDAPrecond(None, psolvefn)},
     {'jactimes': IDAJacTimes(None, jvsolvefn)},
 ]
@@ -139,6 +148,7 @@ ignored_options = [
     {'lband': 1},
     {'nthreads': 2},
     {'num_events': 1},
+    {'num_quads': 1},
     {'sparsity': np.eye(2), 'jacfn': lambda t, y, yp, res, cj, JJ: None},
 ]
 
