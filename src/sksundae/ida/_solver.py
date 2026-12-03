@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Callable, Literal, TYPE_CHECKING
 
-from sksundae._cy_ida import IDA as _IDA, IDAResult as _IDAResult
+from sksundae._cy_ida import IDA as _IDA
 
 if TYPE_CHECKING:
     from numpy import ndarray
+    from sksundae.ida._results import IDAResult
 
 
 class IDA:
@@ -425,76 +426,6 @@ class IDA:
 
         """
         return self.__IDA.solve(tspan, y0, yp0)
-
-
-class IDAResult(_IDAResult):
-    """Results container."""
-
-    def __init__(self, **kwargs) -> None:
-        """
-        Inherits from :class:`~sksundae.common.RichResult`. The solution class
-        groups output from :class:`IDA` into an object. Descriptions of the
-        fields are given below.
-
-        Parameters
-        ----------
-        **kwargs : dict
-            Keyword arguments for the result fields. The full list of fields is
-            given below.
-        message : str
-            Human-readable description of the status value.
-        success : bool
-            True if the solver was successful (status >= 0). False otherwise.
-        status : int
-            Reason for the algorithm termination. Negative values correspond
-            to errors, and non-negative values to different successful criteria.
-        t : ndarray, shape(n,)
-            Solution time(s). The dimension depends on the method. Stepwise
-            solutions will only have 1 value whereas solutions across a full
-            'tspan' will have many.
-        y : ndarray, shape(n, m)
-            State variable values at each solution time. Rows correspond to
-            indices in 't' and columns match indexing from 'y0'.
-        yp : ndarray, shape(n, m)
-            State variable time derivate values at each solution time. Row
-            and column indexing matches 'y'.
-        i_events : ndarray, shape(k, num_events) or None
-            Provides an array for each detected event 'k' specifying indices
-            for which event(s) occurred. `i_events[k,i] != 0` if 'events[i]'
-            occurred at 't_events[k]'. The sign of 'i_events' indicates the
-            direction of zero-crossing:
-
-                * -1 indicates 'events[i]' was decreasing
-                * +1 indicates 'events[i]' was increasing
-
-            Output for 'i_events' will be None when either 'eventsfn' was None
-            or if no events occurred during the solve.
-        t_events : ndarray, shape(k,) or None
-            Times at which events occurred or None if 'eventsfn' was None or
-            no events were triggered during the solve.
-        y_events : ndarray, shape(k, m) or None
-            State variable values at each 't_events' value or None. Rows and
-            columns correspond to 't_events' and 'y0' indexing, respectively.
-        yp_events : ndarray, shape(k, m) or None
-            State variable time derivative values at each 't_events' value or
-            None. Row and column indexing matches 'y_events'.
-        nfev : int
-            Number of times that 'resfn' was evaluated.
-        njev : int
-            Number of times the Jacobian was evaluated, 'jacfn' or internal
-            finite difference method.
-
-        Notes
-        -----
-        Terminal events are appended to the end of 't', 'y', and 'yp'. However,
-        if an event was not terminal then it will only appear in `*_events`
-        outputs and not within the main output arrays.
-
-        'nfev' and 'njev' are cumulative for stepwise solution approaches. The
-        values are reset each time 'init_step' is called.
-
-        """
-        super().__init__(**kwargs)
 
 
 def _deserialize_ida(resfn: Callable, options: dict) -> IDA:
