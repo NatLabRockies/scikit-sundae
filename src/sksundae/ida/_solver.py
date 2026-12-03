@@ -312,7 +312,13 @@ class IDA:
         """Custom pickling support due to C-extension."""
         return (_deserialize_ida, self.__init_data)
 
-    def init_step(self, t0: float, y0: ndarray, yp0: ndarray) -> IDAResult:
+    def init_step(
+        self,
+        t0: float,
+        y0: ndarray,
+        yp0: ndarray,
+        q0: ndarray | None = None,
+    ) -> IDAResult:
         """
         Initialize the solver.
 
@@ -330,6 +336,9 @@ class IDA:
         yp0 : array_like[float], shape(m,)
             Time derivatives for the 'y0' array, evaluated at 't0'. The length
             and indexing should be consistent with 'y0'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 't0'. Only used with 'quadfn'. If None
+            (default), quadratures start at zero.
 
         Returns
         -------
@@ -346,9 +355,11 @@ class IDA:
             A SUNDIALS function returned NULL or was unsuccessful.
         ValueError
             'y0' and 'yp0' must be the same length.
+        ValueError
+            'q0' must be a 1D array with length 'num_quads'.
 
         """
-        return self.__IDA.init_step(t0, y0, yp0)
+        return self.__IDA.init_step(t0, y0, yp0, q0)
 
     def step(
         self,
@@ -408,7 +419,13 @@ class IDA:
         """
         return self.__IDA.step(t, method, tstop)
 
-    def solve(self, tspan: ndarray, y0: ndarray, yp0: ndarray) -> IDAResult:
+    def solve(
+        self,
+        tspan: ndarray,
+        y0: ndarray,
+        yp0: ndarray,
+        q0: ndarray | None = None,
+    ) -> IDAResult:
         """
         Return the solution across 'tspan'.
 
@@ -424,6 +441,9 @@ class IDA:
         yp0 : array_like[float], shape(m,)
             Time derivatives for the 'y0' array, evaluated at 'tspan[0]'. The
             length and indexing should be consistent with 'y0'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 'tspan[0]'. Only used with 'quadfn'. If None
+            (default), quadratures start at zero.
 
         Returns
         -------
@@ -438,9 +458,11 @@ class IDA:
             'tspan' must be strictly increasing or decreasing.
         ValueError
             'tspan' length must be >= 2.
+        ValueError
+            'q0' must be a 1D array with length 'num_quads'.
 
         """
-        return self.__IDA.solve(tspan, y0, yp0)
+        return self.__IDA.solve(tspan, y0, yp0, q0)
 
 
 def _deserialize_ida(resfn: Callable, options: dict) -> IDA:
