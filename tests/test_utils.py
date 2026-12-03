@@ -36,6 +36,50 @@ def test_rich_result():
     assert repr(new) != repr(ordered)
 
 
+def test_rich_result_groups(tmp_path):
+
+    class Group(sun.utils.RichResult):
+        def _summary(self):
+            return f"{self.t.size} found"
+
+    class Result(sun.utils.RichResult):
+        _order_keys = ['message', 't', 'group', 'missing']
+        _group_types = {'group': Group}
+
+    group = Group(t=np.array([1.0, 2.0]), i=np.array([[1], [-1]]))
+    result = Result(
+        message='Done.', t=np.linspace(0, 1, 5), group=group, missing=None
+    )
+
+    # groups print as a one-line summary
+    assert 'group: 2 found' in repr(result)
+    assert 'missing: None' in repr(result)
+
+    # default summary lists the group's fields
+    assert sun.utils.RichResult(a=1, b=2)._summary() == 'RichResult(a, b)'
+
+    # flatten to dotted keys, omitting None values
+    flat = result.to_dict()
+    assert set(flat) == {'message', 't', 'group.t', 'group.i', 'missing'}
+
+    # round trip through np.savez and np.load
+    np.savez(tmp_path / 'result.npz', **flat)
+    with np.load(tmp_path / 'result.npz') as data:
+        loaded = Result.from_dict(data)
+
+    assert loaded.message == 'Done.'
+    assert loaded.missing is None
+    assert isinstance(loaded.group, Group)
+    np.testing.assert_array_equal(loaded.t, result.t)
+    np.testing.assert_array_equal(loaded.group.t, group.t)
+    np.testing.assert_array_equal(loaded.group.i, group.i)
+
+    # groups without a registered type rebuild as RichResult
+    loaded = sun.utils.RichResult.from_dict({'a': 1, 'b.c': 2})
+    assert type(loaded.b) is sun.utils.RichResult
+    assert loaded.a == 1 and loaded.b.c == 2
+
+
 def test_format_float_10():
     from sksundae.utils._rich_result import _format_float_10
 

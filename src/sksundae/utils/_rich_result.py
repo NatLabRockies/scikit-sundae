@@ -1,3 +1,8 @@
+from __future__ import annotations
+
+from typing import Self
+from collections import defaultdict
+
 import numpy as np
 
 
@@ -6,8 +11,9 @@ class RichResult:
     """Output container with pretty printing."""
 
     _order_keys = []
+    _group_types = {}
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs) -> None:
         """
         A container class based off the `_RichResult` class in the `scipy`
         library. It combines a series of formatting functions to make the
@@ -18,6 +24,12 @@ class RichResult:
         Inheriting classes should define the class attribute `_order_keys`
         which is a list of strings that defines how output fields are sorted
         when an instance is printed.
+
+        Values can also be other `RichResult` instances to group related
+        fields. Groups print as a one-line summary in their parent, and are
+        flattened to dotted keys (e.g., 'group.k') by `to_dict`. Inheriting
+        classes can map group names to their classes in `_group_types` so
+        that `from_dict` rebuilds the correct type.
 
         Parameters
         ----------
@@ -36,10 +48,19 @@ class RichResult:
 
         .. code-block:: python
 
-            class CustomResult(RichResult):
-                _order_keys = ['first', 'second', 'third',]
+            class CustomGroup(RichResult):
+                _order_keys = ['x', 'y']
 
-            result = CustomResult(second=None, last=None, first=None)
+            class CustomResult(RichResult):
+                _order_keys = ['first', 'second', 'third', 'group']
+                _group_types = {'group': CustomGroup}
+
+            result = CustomResult(
+                second=None,
+                last=None,
+                first=None,
+                group=CustomGroup(y=None, x=None),
+            )
             print(result)
 
         `RichResult` can also be used directly, without any custom sorting.
@@ -87,13 +108,92 @@ class RichResult:
         if self.__dict__.keys():
             return '\n' + _format_dict(self.__dict__, sorter=sorter) + '\n'
         else:
-            return self.__class__.__name__ + '()'
+            return type(self).__name__ + '()'
+
+    def _summary(self) -> str:
+        """One-line summary used when nested inside another result."""
+        order_keys = getattr(self, '_order_keys')
+
+        def key(item):
+            try:
+                return order_keys.index(item[0].lower())
+            except ValueError:  # item not in list, move to end
+                return np.inf
+
+        def sorter(d):
+            return sorted(d.items(), key=key)
+
+        sorted_items = [k for k, _ in sorter(self.__dict__)]
+
+        return type(self).__name__ + '(' + ', '.join(sorted_items) + ')'
+
+    def to_dict(self) -> dict:
+        """
+        Flatten the result into a dictionary, e.g., to save with `np.savez`.
+        Nested results use dotted keys (e.g., 'group.k'), and None values
+        are converted to the string `'None'`. The flattening only goes one level
+        deep for nested results.
+
+        Returns
+        -------
+        flat : dict
+            Flattened key/value pairs.
+
+        """
+        flat = {}
+        for k, v in self.__dict__.items():
+            if isinstance(v, RichResult):
+                for kk, vv in v.to_dict().items():
+                    flat[k + '.' + kk] = vv
+
+            else:
+                flat[k] = 'None' if v is None else v
+
+        return flat
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Self:
+        """
+        Rebuild a result from `to_dict` output, e.g., loaded with `np.load`.
+        Keys in `_order_keys` that are missing from 'd' are set to None. Any
+        string `'None'` is converted back to `None`.
+
+        Parameters
+        ----------
+        d : dict or Mapping
+            Flattened key/value pairs, with dotted keys for nested results. The
+            nesting is expected to be only one level deep.
+
+        Returns
+        -------
+        result : Self
+            An instance of the calling class.
+
+        """
+        groups = defaultdict(dict)
+        kwargs = dict.fromkeys(cls._order_keys)
+
+        for k, v in dict(d).items():
+            if isinstance(v, np.ndarray) and v.ndim == 0:
+                v = v.item()  # np.load returns scalars as 0-d arrays
+
+            name, _, subkey = k.partition('.')
+            if subkey:
+                groups[name][subkey] = v
+            else:
+                kwargs[k] = None if (isinstance(v, str) and v == 'None') else v
+
+        for name, subdict in groups.items():
+            group_type = cls._group_types.get(name, RichResult)
+            kwargs[name] = group_type.from_dict(subdict)
+
+        return cls(**kwargs)
 
 
 def _indenter(s, n=0):
     """Ensures lines after the first are indented by the specified amount."""
     split = s.split('\n')
-    return ('\n' + ' '*n).join(split)
+    return ('\n' + ' ' * n).join(split)
 
 
 def _format_float_10(x):
@@ -115,15 +215,23 @@ def _format_dict(d, n=0, mplus=1, sorter=None):
         # indent and format each value... + 2 for ': '
         line_items = []
         for k, v in sorter(d):
-            formatted_v = _indenter(_format_dict(v, m+n+2, 0, sorter), m+2)
+            formatted_v = _indenter(
+                _format_dict(v, m + n + 2, 0, sorter), m + 2
+            )
             line_items.append(k.rjust(m) + ': ' + formatted_v)
 
         output_str = '\n'.join(line_items)
 
-    else:
-        with np.printoptions(linewidth=76-n, edgeitems=2, threshold=12,
-                             formatter={'float_kind': _format_float_10}):
+    elif isinstance(d, RichResult):
+        output_str = d._summary()
 
+    else:
+        with np.printoptions(
+            linewidth=76 - n,
+            edgeitems=2,
+            threshold=12,
+            formatter={'float_kind': _format_float_10},
+        ):
             output_str = str(d)
 
     return output_str
