@@ -58,7 +58,7 @@ def test_rich_result_groups(tmp_path):
     # default summary lists the group's fields
     assert sun.utils.RichResult(a=1, b=2)._summary() == 'RichResult(a, b)'
 
-    # flatten to dotted keys, omitting None values
+    # flatten to dotted keys, keeping None values (stored as 'None')
     flat = result.to_dict()
     assert set(flat) == {'message', 't', 'group.t', 'group.i', 'missing'}
 
