@@ -233,6 +233,15 @@ cdef class AuxData:
     cdef np.ndarray np_JJ       # Jacobian matrix (1D or 2D)
     cdef int num_events         # number of event functions
 
+    cdef object events_dir      # np.ndarray[intc], root directions
+    cdef object events_max      # np.ndarray, max count per event before stop
+    cdef object events_info     # np.ndarray[intc], root info buffer
+    cdef object events_cnt      # np.ndarray, count of each event found
+    cdef object events_i        # list[np.ndarray], root info at each event
+    cdef object events_t        # list[float], time at each event
+    cdef object events_y        # list[np.ndarray], y at each event
+    cdef object events_yp       # list[np.ndarray], yp at each event
+
     cdef object args            # () or (userdata,) to unpack in Callables
     cdef object resfn           # Callable
     cdef object userdata        # Any
@@ -250,6 +259,17 @@ cdef class AuxData:
 
         self.eventsfn = options["eventsfn"]
         self.num_events = options["num_events"]
+
+        # Event settings come from 'eventsfn' attributes, else the defaults.
+        # Root info and directions are C int arrays for SUNDIALS, and terminal
+        # values convert to the max count before stopping (False or 0 -> inf).
+        terminal = getattr(self.eventsfn, "terminal", [True]*self.num_events)
+        direction = getattr(self.eventsfn, "direction", [0]*self.num_events)
+
+        self.events_dir = np.array(direction, np.intc)
+        self.events_max = np.array([int(x) if x else np.inf for x in terminal])
+        self.events_info = np.zeros(self.num_events, np.intc)
+        self.reset_events()
 
         self.jacfn = options["jacfn"]
         self.linsolver = options["linsolver"]
@@ -273,6 +293,15 @@ cdef class AuxData:
 
         self.precond = options["precond"]
         self.jactimes = options["jactimes"]
+
+    cdef reset_events(self):
+        """Clear stored events, e.g., when the solver is re-initialized."""
+        self.events_cnt = np.zeros(self.num_events, INT_TYPE)
+
+        self.events_i = []
+        self.events_t = []
+        self.events_y = []
+        self.events_yp = []
 
 
 cdef class _idaLSSparseDQJac:
@@ -701,7 +730,7 @@ cdef class IDA:
             if flag < 0:
                 raise RuntimeError("IDARootInit - " + IDAMESSAGES[flag])
 
-            np_eventsdir = np.array(self.aux.eventsfn.direction, np.intc)
+            np_eventsdir = self.aux.events_dir
 
             flag = IDASetRootDirection(self.mem, <int*> np_eventsdir.data)
             if flag < 0:
@@ -824,6 +853,8 @@ cdef class IDA:
             elif flag < 0:
                 raise RuntimeError("IDAGetConsistentIC - " + IDAMESSAGES[flag])
 
+        self.aux.reset_events()  # events don't carry over between inits
+        
         self._initialized = True
 
         # Construct result instance to return
@@ -1117,76 +1148,24 @@ cdef class IDA:
         self._free_memory()
 
 
-cdef _prepare_events(object eventsfn, int num_events):
-
-    # eventsfn.terminal
-    if not hasattr(eventsfn, "terminal"):
-        eventsfn.terminal = [True]*num_events
-
-    terminal = eventsfn.terminal
-    if not isinstance(terminal, Iterable):
-        raise TypeError("'eventsfn.terminal' must be type Iterable.")
-    elif not all(isinstance(x, (bool, Integral)) for x in terminal):
-        raise TypeError("All 'eventsfn.terminal' values must be bool or int.")
-    elif not all(int(x) >= 0 for x in terminal):
-        raise ValueError("At least one 'eventsfn.terminal' value is invalid."
-                         " Values must be interpretable as int(x) >= 0.")
-    elif len(terminal) != num_events:
-        raise ValueError("'eventsfn.terminal' length != 'num_events'.")
-
-    # eventsfn.direction
-    if not hasattr(eventsfn, "direction"):
-        eventsfn.direction = [0]*num_events
-
-    direction = eventsfn.direction
-    if not isinstance(direction, Iterable):
-        raise TypeError("'eventsfn.direction' must be type Iterable.")
-    elif not all(x in (-1, 0, 1) for x in direction):
-        raise ValueError(f"At least one 'eventsfn.direction' value is invalid."
-                          " Values must be in {-1, 0, 1}.")
-    elif len(direction) != num_events:
-        raise ValueError("'eventsfn.direction' length != 'num_events'.")
-
-    # add extra fields for _handle_events function, root info is a C int
-    eventsfn._i_tmp = np.zeros(num_events, np.intc)
-    eventsfn._i_cnt = np.zeros(num_events, INT_TYPE)
-
-    eventsfn._i = []
-    eventsfn._t = []
-    eventsfn._y = []
-    eventsfn._yp = []
-
-    eventsfn._max_events = []
-    for i, term in enumerate(terminal):
-        if term == False:
-            eventsfn._max_events.append(np.inf)
-        elif term == True:
-            eventsfn._max_events.append(1)
-        else:
-            eventsfn._max_events.append(term)   
-
-
 cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
                     np.ndarray yp_tmp):
 
     cdef int flag
     cdef int stop
-    cdef np.ndarray i_tmp
-
-    fn = aux.eventsfn
-    i_tmp = fn._i_tmp
+    cdef np.ndarray i_tmp = aux.events_info
 
     flag = IDAGetRootInfo(mem, <int*> i_tmp.data)
     if flag < 0:
         raise RuntimeError("IDAGetRootInfo - " + IDAMESSAGES[flag])
 
-    fn._i.append(i_tmp.copy())
-    fn._t.append(tt)
-    fn._y.append(yy_tmp.copy())
-    fn._yp.append(yp_tmp.copy())
+    aux.events_i.append(i_tmp.copy())
+    aux.events_t.append(tt)
+    aux.events_y.append(yy_tmp.copy())
+    aux.events_yp.append(yp_tmp.copy())
 
-    fn._i_cnt[i_tmp != 0] += 1
-    if any(fn._i_cnt >= fn._max_events):
+    aux.events_cnt[i_tmp != 0] += 1
+    if any(aux.events_cnt >= aux.events_max):
         stop = 1
     else:
         stop = 0
@@ -1196,12 +1175,10 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
 
 cdef _collect_events(AuxData aux):
 
-    fn = aux.eventsfn
-
-    i_events = np.asarray(fn._i, INT_TYPE) if fn._i else None
-    t_events = np.asarray(fn._t, DTYPE) if fn._t else None
-    y_events = np.asarray(fn._y, DTYPE) if fn._y else None
-    yp_events = np.asarray(fn._yp, DTYPE) if fn._yp else None
+    i_events = np.asarray(aux.events_i, INT_TYPE) if aux.events_i else None
+    t_events = np.asarray(aux.events_t, DTYPE) if aux.events_t else None
+    y_events = np.asarray(aux.events_y, DTYPE) if aux.events_y else None
+    yp_events = np.asarray(aux.events_yp, DTYPE) if aux.events_yp else None
 
     return i_events, t_events, y_events, yp_events
 
@@ -1319,9 +1296,8 @@ def _check_options(options: dict) -> None:
     elif num_events and not eventsfn:
         warn("'num_events' will be ignored since 'eventsfn' is not set.")
 
-    # prepare events if eventsfn is not None
-    if eventsfn:
-        _prepare_events(eventsfn, num_events)
+    # eventsfn.terminal and eventsfn.direction, if eventsfn is not None
+    _chk.check_event_attrs(options)
         
     # jacfn
     jacfn = options["jacfn"]

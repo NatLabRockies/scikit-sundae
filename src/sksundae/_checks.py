@@ -197,3 +197,37 @@ def check_constraints(options: dict) -> None:
             "'constraints_idx' and 'constraints_type' lengths must be the"
             " same."
         )
+
+
+def check_event_attrs(options: dict) -> None:
+    """Check optional 'eventsfn.terminal' and 'eventsfn.direction' values."""
+    eventsfn = options['eventsfn']
+    num_events = options['num_events']
+    if eventsfn is None:
+        return
+
+    # terminal, defaults to all True
+    terminal = getattr(eventsfn, 'terminal', [True] * num_events)
+    if not isinstance(terminal, Iterable):
+        raise TypeError("'eventsfn.terminal' must be type Iterable.")
+    elif not all(isinstance(x, (bool, Integral)) for x in terminal):
+        raise TypeError("All 'eventsfn.terminal' values must be bool or int.")
+    elif not all(int(x) >= 0 for x in terminal):
+        raise ValueError(
+            "At least one 'eventsfn.terminal' value is invalid. Values must"
+            " be interpretable as int(x) >= 0."
+        )
+    elif len(terminal) != num_events:
+        raise ValueError("'eventsfn.terminal' length != 'num_events'.")
+
+    # direction, defaults to all 0
+    direction = getattr(eventsfn, 'direction', [0] * num_events)
+    if not isinstance(direction, Iterable):
+        raise TypeError("'eventsfn.direction' must be type Iterable.")
+    elif not all(x in (-1, 0, 1) for x in direction):
+        raise ValueError(
+            "At least one 'eventsfn.direction' value is invalid. Values must"
+            " be in {-1, 0, 1}."
+        )
+    elif len(direction) != num_events:
+        raise ValueError("'eventsfn.direction' length != 'num_events'.")

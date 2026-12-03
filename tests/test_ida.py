@@ -375,6 +375,36 @@ def test_ida_eventsfn_step():
     npt.assert_allclose(soln.y_events, [soln.y])
 
 
+def test_ida_eventsfn_reset():
+    y0 = np.array([1, 2])
+    yp0 = np.array([0.1, 0.2])
+
+    def eventsfn(t, y, yp, events):
+        events[0] = y[0] - 1.55
+
+    solver = IDA(dae, rtol=1e-9, atol=1e-12, algebraic_idx=[1],
+                 eventsfn=eventsfn, num_events=1)
+
+    # events from a previous solve don't carry over to the next one
+    tspan = np.linspace(0, 10, 11)
+    for _ in range(2):
+        soln = solver.solve(tspan, y0, yp0)
+        npt.assert_allclose(soln.t_events, [5.5])
+        npt.assert_allclose(soln.t[-1], 5.5)
+
+    # or from steps taken before a call to init_step
+    _ = solver.init_step(0, y0, yp0)
+    _ = solver.step(10)
+
+    soln = solver.init_step(0, y0, yp0)
+    soln = solver.step(1)
+    assert soln.t_events is None
+
+    # the user's eventsfn isn't modified
+    assert not hasattr(eventsfn, 'terminal')
+    assert not hasattr(eventsfn, 'direction')
+
+
 def test_ida_onestep_storage():
     y0 = np.array([1, 2])
     yp0 = np.array([0.1, 0.2])
