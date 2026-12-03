@@ -212,11 +212,11 @@ def test_cvode_eventsfn():
     assert soln.t[-1] < tspan[-1]  # event was terminal
     npt.assert_allclose(soln.y, ode_soln(soln.t, y0))
 
-    npt.assert_allclose(soln.i_events[0], [1])  # event detected correctly
-    npt.assert_allclose(soln.y_events[0][0], 1.55)
+    npt.assert_allclose(soln.events.i[0], [1])  # event detected correctly
+    npt.assert_allclose(soln.events.y[0][0], 1.55)
 
-    npt.assert_allclose(soln.t_events[0], soln.t[-1])  # event was concatenated
-    npt.assert_allclose(soln.y_events[0], soln.y[-1])
+    npt.assert_allclose(soln.events.t[0], soln.t[-1])  # event was concatenated
+    npt.assert_allclose(soln.events.y[0], soln.y[-1])
 
     eventsfn.terminal = [False]
 
@@ -227,11 +227,11 @@ def test_cvode_eventsfn():
     npt.assert_allclose(soln.t[-1], tspan[-1])  # event wasn't terminal
     npt.assert_allclose(soln.y, ode_soln(soln.t, y0))
 
-    npt.assert_allclose(soln.i_events[0], [1])  # event detected correctly
-    npt.assert_allclose(soln.y_events[0][0], 1.55)
+    npt.assert_allclose(soln.events.i[0], [1])  # event detected correctly
+    npt.assert_allclose(soln.events.y[0][0], 1.55)
 
-    assert not np.isclose(soln.t_events[0], soln.t[-1])  # didn't concatenate
-    assert not np.allclose(soln.y_events[0], soln.y[-1])
+    assert not np.isclose(soln.events.t[0], soln.t[-1])  # didn't concatenate
+    assert not np.allclose(soln.events.y[0], soln.y[-1])
 
     eventsfn.direction = [-1]
 
@@ -242,9 +242,10 @@ def test_cvode_eventsfn():
     npt.assert_allclose(soln.t[-1], tspan[-1])  # event didn't trigger
     npt.assert_allclose(soln.y, ode_soln(soln.t, y0))
 
-    assert soln.i_events is None  # event didn't trigger
-    assert soln.t_events is None
-    assert soln.y_events is None
+    # events group is still present, but empty with consistent shapes
+    assert soln.events.t.shape == (0,)  # event didn't trigger
+    assert soln.events.i.shape == (0, 1)
+    assert soln.events.y.shape == (0, 2)
 
 
 @pytest.mark.parametrize('tspan', [np.linspace(0, 10, 11), np.array([0, 10])])
@@ -260,8 +261,8 @@ def test_cvode_eventsfn_counts(tspan):
                    num_events=1)
 
     soln = solver.solve(tspan, y0)
-    npt.assert_allclose(soln.t_events, [np.pi/2, 3*np.pi/2])
-    npt.assert_allclose(soln.i_events, [[-1], [1]])  # decrease, increase
+    npt.assert_allclose(soln.events.t, [np.pi/2, 3*np.pi/2])
+    npt.assert_allclose(soln.events.i, [[-1], [1]])  # decrease, increase
     npt.assert_allclose(soln.t[-1], 3*np.pi/2)  # first event wasn't terminal
 
 
@@ -278,8 +279,8 @@ def test_cvode_eventsfn_step():
     soln = solver.step(10)
     assert soln.status == 2  # stopped at an event
     npt.assert_allclose(soln.t, 5.5)
-    npt.assert_allclose(soln.t_events, [soln.t])
-    npt.assert_allclose(soln.y_events, [soln.y])
+    npt.assert_allclose(soln.events.t, [soln.t])
+    npt.assert_allclose(soln.events.y, [soln.y])
 
 
 def test_cvode_eventsfn_reset():
@@ -295,7 +296,7 @@ def test_cvode_eventsfn_reset():
     tspan = np.linspace(0, 10, 11)
     for _ in range(2):
         soln = solver.solve(tspan, y0)
-        npt.assert_allclose(soln.t_events, [5.5])
+        npt.assert_allclose(soln.events.t, [5.5])
         npt.assert_allclose(soln.t[-1], 5.5)
 
     # or from steps taken before a call to init_step
@@ -304,7 +305,7 @@ def test_cvode_eventsfn_reset():
 
     soln = solver.init_step(0, y0)
     soln = solver.step(1)
-    assert soln.t_events is None
+    assert soln.events.t.size == 0
 
     # the user's eventsfn isn't modified
     assert not hasattr(eventsfn, 'terminal')
@@ -459,11 +460,62 @@ def test_CVODEResult():
     assert result.status == result.status
     npt.assert_allclose(result.t, soln.t)
     npt.assert_allclose(result.y, soln.y)
-    assert result.i_events == soln.i_events  # Don't use allclose here b/c
-    assert result.t_events == soln.t_events  # all events are None.
-    assert result.y_events == soln.y_events
+    assert result.events is soln.events is None  # no eventsfn
     assert result.nfev == soln.nfev
     assert result.njev == soln.njev
+
+    assert 'events: None' in repr(result)
+
+    with pytest.raises(AttributeError):
+        _ = result.not_a_field
+
+
+def test_CVODEResult_events(tmp_path):
+    y0 = np.array([1, 2])
+
+    def eventsfn(t, y, events):
+        events[0] = y[0] - 1.55
+
+    solver = CVODE(ode, rtol=1e-9, atol=1e-12, eventsfn=eventsfn,
+                   num_events=1)
+
+    soln = solver.solve(np.linspace(0, 10, 11), y0)
+    assert 'events: 1 found' in repr(soln)
+
+    # old names still work, with a deprecation warning
+    names = {'i_events': 'i', 't_events': 't', 'y_events': 'y'}
+
+    for old, new in names.items():
+        with pytest.warns(DeprecationWarning, match=f'events.{new}'):
+            npt.assert_allclose(getattr(soln, old), getattr(soln.events, new))
+
+    # return None for old names when no events were found
+    soln = solver.init_step(0, y0)
+    with pytest.warns(DeprecationWarning):
+        assert soln.t_events is None
+
+    # save and reload, with and without events
+    soln = solver.solve(np.linspace(0, 10, 11), y0)
+    no_events = CVODE(ode).solve([0, 1], y0)
+
+    assert no_events.events is None
+    with pytest.warns(DeprecationWarning):
+        assert no_events.t_events is None
+
+    for result in (soln, no_events):
+        np.savez(tmp_path / 'soln.npz', **result.to_dict())
+        with np.load(tmp_path / 'soln.npz') as data:
+            loaded = CVODEResult.from_dict(data)
+
+        assert loaded.message == result.message
+        npt.assert_allclose(loaded.y, result.y)
+
+        if result.events is None:
+            assert loaded.events is None
+        else:
+            npt.assert_allclose(loaded.events.t, result.events.t)
+            npt.assert_allclose(loaded.events.i, result.events.i)
+            npt.assert_allclose(loaded.events.y, result.events.y)
 
 
 def test_pickling(tmp_path):

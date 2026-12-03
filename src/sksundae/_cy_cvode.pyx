@@ -28,9 +28,9 @@ from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
 from . import _checks as _chk
-from .utils import RichResult
 from .cvode._precond import CVODEPrecond
 from .cvode._jactimes import CVODEJacTimes
+from .cvode._results import CVODEResult, CVODEEventsResult
 
 
 # Messages shorted from documentation online:
@@ -403,11 +403,6 @@ cdef class _cvLSSparseDQJac:
 
     def __dealloc__(self):
         self.constraints = NULL
-
-
-class CVODEResult(RichResult):
-    _order_keys = ["message", "success", "status", "t", "y", "i_events",
-                   "t_events", "y_events", "nfev", "njev",]
 
 
 cdef class CVODE:
@@ -786,11 +781,11 @@ cdef class CVODE:
         yy_tmp = svec2np(self.yy)
 
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
         result = CVODEResult(
             message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=t0, y=yy_tmp.copy(), i_events=None, t_events=None, y_events=None,
-            nfev=nfev, njev=njev,
+            t=t0, y=yy_tmp.copy(), events=events, nfev=nfev, njev=njev,
         )
 
         return result
@@ -822,17 +817,12 @@ cdef class CVODE:
         if flag == CV_ROOT_RETURN:
             _ = _handle_events(self.mem, self.aux, tout, yy_tmp)
 
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev = [None]*3
-
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
         result = CVODEResult(
             message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tout, y=yy_tmp.copy(), i_events=i_ev, t_events=t_ev,
-            y_events=y_ev, nfev=nfev, njev=njev,
+            t=tout, y=yy_tmp.copy(), events=events, nfev=nfev, njev=njev,
         )
 
         flag = CVodeClearStopTime(self.mem)
@@ -907,18 +897,14 @@ cdef class CVODE:
             if stop:
                 break
 
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev = [None]*3
-
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
         # copy outputs so any unused (over-allocated) storage can be freed
         result = CVODEResult(
             message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(), i_events=i_ev,
-            t_events=t_ev, y_events=y_ev, nfev=nfev, njev=njev,
+            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(), events=events,
+            nfev=nfev, njev=njev,
         )
 
         flag = CVodeClearStopTime(self.mem)
@@ -994,13 +980,16 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp):
     return stop
 
 
-cdef _collect_events(AuxData aux):
+cdef _collect_events(AuxData aux, sunindextype NEQ):
+    """Return the events group, or None if 'eventsfn' was not given."""
+    if aux.eventsfn is None:
+        return None
 
-    i_events = np.asarray(aux.events_i, INT_TYPE) if aux.events_i else None
-    t_events = np.asarray(aux.events_t, DTYPE) if aux.events_t else None
-    y_events = np.asarray(aux.events_y, DTYPE) if aux.events_y else None
-
-    return i_events, t_events, y_events
+    return CVODEEventsResult(
+        t=np.array(aux.events_t, DTYPE),
+        i=np.array(aux.events_i, INT_TYPE).reshape(-1, aux.num_events),
+        y=np.array(aux.events_y, DTYPE).reshape(-1, NEQ),
+    )
 
 
 cdef _collect_stats(void* mem):
