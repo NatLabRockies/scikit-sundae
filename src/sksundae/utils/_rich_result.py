@@ -94,25 +94,15 @@ class RichResult:
             setattr(self, k, v)
 
     def __repr__(self):
-        order_keys = getattr(self, '_order_keys')
-
-        def key(item):
-            try:
-                return order_keys.index(item[0].lower())
-            except ValueError:  # item not in list, move to end
-                return np.inf
-
-        def sorter(d):
-            return sorted(d.items(), key=key)
-
         if self.__dict__.keys():
+            sorter = self._sorted_items
             return '\n' + _format_dict(self.__dict__, sorter=sorter) + '\n'
         else:
             return type(self).__name__ + '()'
 
-    def _summary(self) -> str:
-        """One-line summary used when nested inside another result."""
-        order_keys = getattr(self, '_order_keys')
+    def _sorted_items(self, d: dict) -> list[tuple]:
+        """Sort items by '_order_keys', placing any unlisted keys last."""
+        order_keys = self._order_keys
 
         def key(item):
             try:
@@ -120,19 +110,18 @@ class RichResult:
             except ValueError:  # item not in list, move to end
                 return np.inf
 
-        def sorter(d):
-            return sorted(d.items(), key=key)
+        return sorted(d.items(), key=key)
 
-        sorted_items = [k for k, _ in sorter(self.__dict__)]
-
-        return type(self).__name__ + '(' + ', '.join(sorted_items) + ')'
+    def _summary(self) -> str:
+        """One-line summary used when nested inside another result."""
+        keys = [k for k, _ in self._sorted_items(self.__dict__)]
+        return type(self).__name__ + '(' + ', '.join(keys) + ')'
 
     def to_dict(self) -> dict:
         """
         Flatten the result into a dictionary, e.g., to save with `np.savez`.
         Nested results use dotted keys (e.g., 'group.k'), and None values
-        are converted to the string `'None'`. The flattening only goes one level
-        deep for nested results.
+        are converted to the string `'None'`.
 
         Returns
         -------
@@ -161,8 +150,7 @@ class RichResult:
         Parameters
         ----------
         d : dict or Mapping
-            Flattened key/value pairs, with dotted keys for nested results. The
-            nesting is expected to be only one level deep.
+            Flattened key/value pairs, with dotted keys for nested results.
 
         Returns
         -------
