@@ -841,7 +841,7 @@ cdef class CVODE:
 
         return result
 
-    cdef _normal_solve(
+    cdef _solve(
         self,
         np.ndarray[DTYPE_t, ndim=1] tspan,
         np.ndarray[DTYPE_t, ndim=1] y0,
@@ -850,6 +850,7 @@ cdef class CVODE:
         cdef int ind
         cdef int flag
         cdef int stop
+        cdef int itask
         cdef sunrealtype tt
         cdef sunrealtype tend
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp
@@ -857,109 +858,28 @@ cdef class CVODE:
 
         _ = self._init_step(tspan[0], y0)
 
-        # Setup solution storage
-        tt_out = np.empty(tspan.size, DTYPE)
-        yy_out = np.empty((tspan.size, self.NEQ), DTYPE)
+        # With more than two times, output is saved at each 'tspan' value
+        # (normal). Otherwise, the integrator picks the output times (onestep)
+        # and storage starts with 1000 rows, doubling in size whenever full.
+        onestep = tspan.size == 2
+        nrows = 1000 if onestep else tspan.size
+        itask = CV_ONE_STEP if onestep else CV_NORMAL
+
+        tt_out = np.empty(nrows, DTYPE)
+        yy_out = np.empty((nrows, self.NEQ), DTYPE)
 
         tt_out[0] = tspan[0]
         yy_out[0, :] = svec2np(self.yy)
-
-        # 17) Advance solution in time
-        stop = 0
-        ind = 1
 
         flag = CVodeSetStopTime(self.mem, <sunrealtype> tspan[-1])
         if flag < 0:
             raise RuntimeError("CVodeSetStopTime - " + CVMESSAGES[flag])
 
-        while True:
-            tend = tspan[ind]
-
-            flag = CVode(self.mem, tend, self.yy, &tt, CV_NORMAL)
-
-            if PyErr_Occurred():
-                _pyerr_handler()
-
-            yy_tmp = svec2np(self.yy)
-
-            if flag == CV_ROOT_RETURN:
-                stop = _handle_events(self.mem, self.aux, tt, yy_tmp)
-            elif flag == CV_TSTOP_RETURN:
-                stop = 1
-            elif ind == len(tspan) - 1:  # safety net, tspan[-1] is tstop
-                stop = 1  # pragma: no cover
-            elif flag < 0:
-                stop = 1
-
-            if flag == CV_ROOT_RETURN and not stop:
-                pass
-            else:
-                tt_out[ind] = tt
-                yy_out[ind, :] = yy_tmp
-
-                ind += 1
-
-            if stop:
-                break
-
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev = [None]*3
-
-        nfev, njev = _collect_stats(self.mem)
-
-        result = CVODEResult(
-            message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind], y=yy_out[:ind], i_events=i_ev, t_events=t_ev,
-            y_events=y_ev, nfev=nfev, njev=njev,
-        )
-
-        flag = CVodeClearStopTime(self.mem)
-        if flag < 0:
-            raise RuntimeError("CVodeClearStopTime - " + CVMESSAGES[flag])      
-
-        return result
-
-    cdef _onestep_solve(
-        self,
-        np.ndarray[DTYPE_t, ndim=1] tspan,
-        np.ndarray[DTYPE_t, ndim=1] y0,
-    ):
-
-        cdef int ind
-        cdef int flag
-        cdef int stop
-        cdef sunrealtype tt
-        cdef sunrealtype tend
-        cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp
-        cdef np.ndarray[DTYPE_t, ndim=2] yy_out
-
-        _ = self._init_step(tspan[0], y0)
-
-        # Setup solution storage
-        # Pre-allocate some memory (for 1000 time steps) to fill. Periodically
-        # add 500 more more in if the pre-allocated memory gets filled.
-        tt_out = np.empty(1000, DTYPE)
-        yy_out = np.empty((1000, self.NEQ), DTYPE)
-
-        extra_t = np.empty(500, DTYPE)
-        extra_y = np.empty((500, self.NEQ), DTYPE)
-
-        tt_out[0] = tspan[0]
-        yy_out[0, :] = svec2np(self.yy)
-
-        tend = tspan[-1]
-        stop = 0
-        ind = 1
-
-        flag = CVodeSetStopTime(self.mem, tend)
-        if flag < 0:
-            raise RuntimeError("CVodeSetStopTime - " + CVMESSAGES[flag])
-
         # 17) Advance solution in time
+        ind = 1
         while True:
-            flag = CVode(self.mem, tend, self.yy, &tt, CV_ONE_STEP)
+            tend = tspan[-1] if onestep else tspan[ind]
+            flag = CVode(self.mem, tend, self.yy, &tt, itask)
 
             if PyErr_Occurred():
                 _pyerr_handler()
@@ -968,22 +888,21 @@ cdef class CVODE:
 
             if flag == CV_ROOT_RETURN:
                 stop = _handle_events(self.mem, self.aux, tt, yy_tmp)
-            elif flag == CV_TSTOP_RETURN:
-                stop = 1
-            elif flag < 0:
-                stop = 1
-
-            if ind == tt_out.size - 1:
-                tt_out = np.concatenate((tt_out, extra_t))
-                yy_out = np.concatenate((yy_out, extra_y))
-
-            if flag == CV_ROOT_RETURN and not stop:
-                pass
             else:
-                tt_out[ind] = tt
-                yy_out[ind, :] = yy_tmp
+                stop = (flag == CV_TSTOP_RETURN) or (flag < 0)
 
-                ind += 1
+            # non-terminal events are only saved in the events output
+            if flag == CV_ROOT_RETURN and not stop:
+                continue
+
+            if ind == tt_out.size:  # onestep storage is full, double it
+                tt_out = np.resize(tt_out, 2*ind)
+                yy_out = np.resize(yy_out, (2*ind, self.NEQ))
+
+            tt_out[ind] = tt
+            yy_out[ind, :] = yy_tmp
+
+            ind += 1
 
             if stop:
                 break
@@ -995,10 +914,11 @@ cdef class CVODE:
 
         nfev, njev = _collect_stats(self.mem)
 
+        # copy outputs so any unused (over-allocated) storage can be freed
         result = CVODEResult(
             message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind], y=yy_out[:ind], i_events=i_ev, t_events=t_ev,
-            y_events=y_ev, nfev=nfev, njev=njev,
+            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(), i_events=i_ev,
+            t_events=t_ev, y_events=y_ev, nfev=nfev, njev=njev,
         )
 
         flag = CVodeClearStopTime(self.mem)
@@ -1041,10 +961,7 @@ cdef class CVODE:
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
-        if tspan.size > 2:
-            soln = self._normal_solve(tspan, y0)
-        else:
-            soln = self._onestep_solve(tspan, y0)
+        soln = self._solve(tspan, y0)
 
         self._initialized = False 
 
