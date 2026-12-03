@@ -28,9 +28,9 @@ from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
 from . import _checks as _chk
-from .utils import RichResult
 from .ida._precond import IDAPrecond
 from .ida._jactimes import IDAJacTimes
+from .ida._results import IDAResult, IDAEventsResult
 
 
 # Messages shorted from documentation online:
@@ -233,6 +233,15 @@ cdef class AuxData:
     cdef np.ndarray np_JJ       # Jacobian matrix (1D or 2D)
     cdef int num_events         # number of event functions
 
+    cdef object events_dir      # np.ndarray[intc], root directions
+    cdef object events_max      # np.ndarray, max count per event before stop
+    cdef object events_info     # np.ndarray[intc], root info buffer
+    cdef object events_cnt      # np.ndarray, count of each event found
+    cdef object events_i        # list[np.ndarray], root info at each event
+    cdef object events_t        # list[float], time at each event
+    cdef object events_y        # list[np.ndarray], y at each event
+    cdef object events_yp       # list[np.ndarray], yp at each event
+
     cdef object args            # () or (userdata,) to unpack in Callables
     cdef object resfn           # Callable
     cdef object userdata        # Any
@@ -250,6 +259,17 @@ cdef class AuxData:
 
         self.eventsfn = options["eventsfn"]
         self.num_events = options["num_events"]
+
+        # Event settings come from 'eventsfn' attributes, else the defaults.
+        # Root info and directions are C int arrays for SUNDIALS, and terminal
+        # values convert to the max count before stopping (False or 0 -> inf).
+        terminal = getattr(self.eventsfn, "terminal", [True]*self.num_events)
+        direction = getattr(self.eventsfn, "direction", [0]*self.num_events)
+
+        self.events_dir = np.array(direction, np.intc)
+        self.events_max = np.array([int(x) if x else np.inf for x in terminal])
+        self.events_info = np.zeros(self.num_events, np.intc)
+        self.reset_events()
 
         self.jacfn = options["jacfn"]
         self.linsolver = options["linsolver"]
@@ -273,6 +293,15 @@ cdef class AuxData:
 
         self.precond = options["precond"]
         self.jactimes = options["jactimes"]
+
+    cdef reset_events(self):
+        """Clear stored events, e.g., when the solver is re-initialized."""
+        self.events_cnt = np.zeros(self.num_events, INT_TYPE)
+
+        self.events_i = []
+        self.events_t = []
+        self.events_y = []
+        self.events_yp = []
 
 
 cdef class _idaLSSparseDQJac:
@@ -394,11 +423,6 @@ cdef class _idaLSSparseDQJac:
     def __dealloc__(self):
         self.mem = NULL
         self.constraints = NULL
-    
-
-class IDAResult(RichResult):
-    _order_keys = ["message", "success", "status", "t", "y", "yp", "i_events",
-                   "t_events", "y_events", "yp_events", "nfev", "njev",]
 
 
 cdef class IDA:
@@ -701,7 +725,7 @@ cdef class IDA:
             if flag < 0:
                 raise RuntimeError("IDARootInit - " + IDAMESSAGES[flag])
 
-            np_eventsdir = np.array(self.aux.eventsfn.direction, np.intc)
+            np_eventsdir = self.aux.events_dir
 
             flag = IDASetRootDirection(self.mem, <int*> np_eventsdir.data)
             if flag < 0:
@@ -824,6 +848,8 @@ cdef class IDA:
             elif flag < 0:
                 raise RuntimeError("IDAGetConsistentIC - " + IDAMESSAGES[flag])
 
+        self.aux.reset_events()  # events don't carry over between inits
+        
         self._initialized = True
 
         # Construct result instance to return
@@ -831,11 +857,11 @@ cdef class IDA:
         yp_tmp = svec2np(self.yp)
 
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=t0, y=yy_tmp.copy(), yp=yp_tmp.copy(),
-            i_events=None, t_events=None, y_events=None, yp_events=None,
+            t=t0, y=yy_tmp.copy(), yp=yp_tmp.copy(), events=events,
             nfev=nfev, njev=njev,
         )
 
@@ -869,17 +895,12 @@ cdef class IDA:
         if flag == IDA_ROOT_RETURN:
             _ = _handle_events(self.mem, self.aux, tout, yy_tmp, yp_tmp)
 
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev, yp_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev, yp_ev = [None]*4
-
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tout, y=yy_tmp.copy(), yp=yp_tmp.copy(),
-            i_events=i_ev, t_events=t_ev, y_events=y_ev, yp_events=yp_ev,
+            t=tout, y=yy_tmp.copy(), yp=yp_tmp.copy(), events=events,
             nfev=nfev, njev=njev,
         )
 
@@ -889,7 +910,7 @@ cdef class IDA:
 
         return result
 
-    cdef _normal_solve(
+    cdef _solve(
         self,
         np.ndarray[DTYPE_t, ndim=1] tspan,
         np.ndarray[DTYPE_t, ndim=1] y0,
@@ -899,6 +920,7 @@ cdef class IDA:
         cdef int ind
         cdef int flag
         cdef int stop
+        cdef int itask
         cdef sunrealtype tt
         cdef sunrealtype tend
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp, yp_tmp
@@ -906,117 +928,30 @@ cdef class IDA:
 
         _ = self._init_step(tspan[0], y0, yp0)
 
-        # Setup solution storage
-        tt_out = np.empty(tspan.size, DTYPE)
-        yy_out = np.empty((tspan.size, self.NEQ), DTYPE)
-        yp_out = np.empty((tspan.size, self.NEQ), DTYPE)
+        # With more than two times, output is saved at each 'tspan' value
+        # (normal). Otherwise, the integrator picks the output times (onestep)
+        # and storage starts with 1000 rows, doubling in size whenever full.
+        onestep = tspan.size == 2
+        nrows = 1000 if onestep else tspan.size
+        itask = IDA_ONE_STEP if onestep else IDA_NORMAL
+
+        tt_out = np.empty(nrows, DTYPE)
+        yy_out = np.empty((nrows, self.NEQ), DTYPE)
+        yp_out = np.empty((nrows, self.NEQ), DTYPE)
 
         tt_out[0] = tspan[0]
         yy_out[0, :] = svec2np(self.yy)
         yp_out[0, :] = svec2np(self.yp)
-
-        # 17) Advance solution in time
-        stop = 0
-        ind = 1
 
         flag = IDASetStopTime(self.mem, <sunrealtype> tspan[-1])
         if flag < 0:
             raise RuntimeError("IDASetStopTime - " + IDAMESSAGES[flag])
 
-        while True:
-            tend = tspan[ind]
-
-            flag = IDASolve(self.mem, tend, &tt, self.yy, self.yp, IDA_NORMAL)
-
-            if PyErr_Occurred():
-                _pyerr_handler()
-
-            yy_tmp = svec2np(self.yy)
-            yp_tmp = svec2np(self.yp)
-
-            if flag == IDA_ROOT_RETURN:
-                stop = _handle_events(self.mem, self.aux, tt, yy_tmp, yp_tmp)
-            elif flag == IDA_TSTOP_RETURN:
-                stop = 1
-            elif ind == len(tspan) - 1:  # safety net, tspan[-1] is tstop
-                stop = 1  # pragma: no cover
-            elif flag < 0:
-                stop = 1
-
-            if flag == IDA_ROOT_RETURN and not stop:
-                pass
-            else:
-                tt_out[ind] = tt
-                yy_out[ind, :] = yy_tmp
-                yp_out[ind, :] = yp_tmp
-
-                ind += 1
-
-            if stop:
-                break
-
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev, yp_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev, yp_ev = [None]*4
-
-        nfev, njev = _collect_stats(self.mem)
-
-        result = IDAResult(
-            message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind], y=yy_out[:ind], yp=yp_out[:ind],
-            i_events=i_ev, t_events=t_ev, y_events=y_ev, yp_events=yp_ev,
-            nfev=nfev, njev=njev,
-        )
-
-        flag = IDAClearStopTime(self.mem)
-        if flag < 0:
-            raise RuntimeError("IDAClearStopTime - " + IDAMESSAGES[flag])      
-
-        return result
-
-    cdef _onestep_solve(
-        self,
-        np.ndarray[DTYPE_t, ndim=1] tspan,
-        np.ndarray[DTYPE_t, ndim=1] y0,
-        np.ndarray[DTYPE_t, ndim=1] yp0,
-    ):
-
-        cdef int ind
-        cdef int flag
-        cdef int stop
-        cdef sunrealtype tt
-        cdef sunrealtype tend
-        cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp, yp_tmp
-        cdef np.ndarray[DTYPE_t, ndim=2] yy_out, yp_out
-
-        _ = self._init_step(tspan[0], y0, yp0)
-
-        # Setup solution storage
-        # Pre-allocate some memory (for 1000 time steps) to fill. Periodically
-        # add 500 more more in if the pre-allocated memory gets filled.
-        tt_out = np.empty(1000, DTYPE)
-        yy_out = np.empty((1000, self.NEQ), DTYPE)
-        yp_out = np.empty((1000, self.NEQ), DTYPE)
-
-        extra_t = np.empty(500, DTYPE)
-        extra_y = np.empty((500, self.NEQ), DTYPE)
-
-        tt_out[0] = tspan[0]
-        yy_out[0, :] = svec2np(self.yy)
-        yp_out[0, :] = svec2np(self.yp)
-
-        tend = tspan[-1]
-        stop = 0
-        ind = 1
-
-        flag = IDASetStopTime(self.mem, tend)
-        if flag < 0:
-            raise RuntimeError("IDASetStopTime - " + IDAMESSAGES[flag])
-
         # 17) Advance solution in time
+        ind = 1
         while True:
-            flag = IDASolve(self.mem, tend, &tt, self.yy, self.yp, IDA_ONE_STEP)
+            tend = tspan[-1] if onestep else tspan[ind]
+            flag = IDASolve(self.mem, tend, &tt, self.yy, self.yp, itask)
 
             if PyErr_Occurred():
                 _pyerr_handler()
@@ -1026,40 +961,35 @@ cdef class IDA:
 
             if flag == IDA_ROOT_RETURN:
                 stop = _handle_events(self.mem, self.aux, tt, yy_tmp, yp_tmp)
-            elif flag == IDA_TSTOP_RETURN:
-                stop = 1
-            elif flag < 0:
-                stop = 1
-
-            if ind == tt_out.size - 1:
-                tt_out = np.concatenate((tt_out, extra_t))
-                yy_out = np.concatenate((yy_out, extra_y))
-                yp_out = np.concatenate((yp_out, extra_y))
-
-            if flag == IDA_ROOT_RETURN and not stop:
-                pass
             else:
-                tt_out[ind] = tt
-                yy_out[ind, :] = yy_tmp
-                yp_out[ind, :] = yp_tmp
+                stop = (flag == IDA_TSTOP_RETURN) or (flag < 0)
 
-                ind += 1
+            # non-terminal events are only saved in the events output
+            if flag == IDA_ROOT_RETURN and not stop:
+                continue
+
+            if ind == tt_out.size:  # onestep storage is full, double it
+                tt_out = np.resize(tt_out, 2*ind)
+                yy_out = np.resize(yy_out, (2*ind, self.NEQ))
+                yp_out = np.resize(yp_out, (2*ind, self.NEQ))
+
+            tt_out[ind] = tt
+            yy_out[ind, :] = yy_tmp
+            yp_out[ind, :] = yp_tmp
+
+            ind += 1
 
             if stop:
                 break
 
-        if self.aux.eventsfn:
-            i_ev, t_ev, y_ev, yp_ev = _collect_events(self.aux)
-        else:
-            i_ev, t_ev, y_ev, yp_ev = [None]*4
-
         nfev, njev = _collect_stats(self.mem)
+        events = _collect_events(self.aux, self.NEQ)
 
+        # copy outputs so any unused (over-allocated) storage can be freed
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind], y=yy_out[:ind], yp=yp_out[:ind],
-            i_events=i_ev, t_events=t_ev, y_events=y_ev, yp_events=yp_ev,
-            nfev=nfev, njev=njev,
+            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(),
+            yp=yp_out[:ind].copy(), events=events, nfev=nfev, njev=njev,
         )
 
         flag = IDAClearStopTime(self.mem)
@@ -1104,10 +1034,7 @@ cdef class IDA:
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
-        if tspan.size > 2:
-            soln = self._normal_solve(tspan, y0, yp0)
-        else:
-            soln = self._onestep_solve(tspan, y0, yp0)
+        soln = self._solve(tspan, y0, yp0)
 
         self._initialized = False 
 
@@ -1117,76 +1044,24 @@ cdef class IDA:
         self._free_memory()
 
 
-cdef _prepare_events(object eventsfn, int num_events):
-
-    # eventsfn.terminal
-    if not hasattr(eventsfn, "terminal"):
-        eventsfn.terminal = [True]*num_events
-
-    terminal = eventsfn.terminal
-    if not isinstance(terminal, Iterable):
-        raise TypeError("'eventsfn.terminal' must be type Iterable.")
-    elif not all(isinstance(x, (bool, Integral)) for x in terminal):
-        raise TypeError("All 'eventsfn.terminal' values must be bool or int.")
-    elif not all(int(x) >= 0 for x in terminal):
-        raise ValueError("At least one 'eventsfn.terminal' value is invalid."
-                         " Values must be interpretable as int(x) >= 0.")
-    elif len(terminal) != num_events:
-        raise ValueError("'eventsfn.terminal' length != 'num_events'.")
-
-    # eventsfn.direction
-    if not hasattr(eventsfn, "direction"):
-        eventsfn.direction = [0]*num_events
-
-    direction = eventsfn.direction
-    if not isinstance(direction, Iterable):
-        raise TypeError("'eventsfn.direction' must be type Iterable.")
-    elif not all(x in (-1, 0, 1) for x in direction):
-        raise ValueError(f"At least one 'eventsfn.direction' value is invalid."
-                          " Values must be in {-1, 0, 1}.")
-    elif len(direction) != num_events:
-        raise ValueError("'eventsfn.direction' length != 'num_events'.")
-
-    # add extra fields for _handle_events function, root info is a C int
-    eventsfn._i_tmp = np.zeros(num_events, np.intc)
-    eventsfn._i_cnt = np.zeros(num_events, INT_TYPE)
-
-    eventsfn._i = []
-    eventsfn._t = []
-    eventsfn._y = []
-    eventsfn._yp = []
-
-    eventsfn._max_events = []
-    for i, term in enumerate(terminal):
-        if term == False:
-            eventsfn._max_events.append(np.inf)
-        elif term == True:
-            eventsfn._max_events.append(1)
-        else:
-            eventsfn._max_events.append(term)   
-
-
 cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
                     np.ndarray yp_tmp):
 
     cdef int flag
     cdef int stop
-    cdef np.ndarray i_tmp
-
-    fn = aux.eventsfn
-    i_tmp = fn._i_tmp
+    cdef np.ndarray i_tmp = aux.events_info
 
     flag = IDAGetRootInfo(mem, <int*> i_tmp.data)
     if flag < 0:
         raise RuntimeError("IDAGetRootInfo - " + IDAMESSAGES[flag])
 
-    fn._i.append(i_tmp.copy())
-    fn._t.append(tt)
-    fn._y.append(yy_tmp.copy())
-    fn._yp.append(yp_tmp.copy())
+    aux.events_i.append(i_tmp.copy())
+    aux.events_t.append(tt)
+    aux.events_y.append(yy_tmp.copy())
+    aux.events_yp.append(yp_tmp.copy())
 
-    fn._i_cnt[i_tmp != 0] += 1
-    if any(fn._i_cnt >= fn._max_events):
+    aux.events_cnt[i_tmp != 0] += 1
+    if any(aux.events_cnt >= aux.events_max):
         stop = 1
     else:
         stop = 0
@@ -1194,16 +1069,17 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
     return stop
 
 
-cdef _collect_events(AuxData aux):
+cdef _collect_events(AuxData aux, sunindextype NEQ):
+    """Return the events group, or None if 'eventsfn' was not given."""
+    if aux.eventsfn is None:
+        return None
 
-    fn = aux.eventsfn
-
-    i_events = np.asarray(fn._i, INT_TYPE) if fn._i else None
-    t_events = np.asarray(fn._t, DTYPE) if fn._t else None
-    y_events = np.asarray(fn._y, DTYPE) if fn._y else None
-    yp_events = np.asarray(fn._yp, DTYPE) if fn._yp else None
-
-    return i_events, t_events, y_events, yp_events
+    return IDAEventsResult(
+        t=np.array(aux.events_t, DTYPE),
+        i=np.array(aux.events_i, INT_TYPE).reshape(-1, aux.num_events),
+        y=np.array(aux.events_y, DTYPE).reshape(-1, NEQ),
+        yp=np.array(aux.events_yp, DTYPE).reshape(-1, NEQ),
+    )
 
 
 cdef _collect_stats(void* mem):
@@ -1319,9 +1195,8 @@ def _check_options(options: dict) -> None:
     elif num_events and not eventsfn:
         warn("'num_events' will be ignored since 'eventsfn' is not set.")
 
-    # prepare events if eventsfn is not None
-    if eventsfn:
-        _prepare_events(eventsfn, num_events)
+    # eventsfn.terminal and eventsfn.direction, if eventsfn is not None
+    _chk.check_event_attrs(options)
         
     # jacfn
     jacfn = options["jacfn"]

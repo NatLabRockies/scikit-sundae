@@ -3,12 +3,14 @@
 ## [Unreleased](https://github.com/NatLabRockies/scikit-sundae)
 
 ### New Features
+- Group events outputs (e.g., `i`, `t`, `y`, etc.) into `events` container in results ([#65](https://github.com/NatLabRockies/scikit-sundae/pull/65))
 - Add build option that includes line tracing; setup with `codecov` ([#62](https://github.com/NatLabRockies/scikit-sundae/pull/62))
 
 ### Optimizations
-None.
+- Combine `normal_solve` and `onestep_solve` into one method; use doubled buffer with onestep ([#65](https://github.com/NatLabRockies/scikit-sundae/pull/65))
 
 ### Bug Fixes
+- Make sure events tracking reset when solvers re-initialize via `init_step` or `solve` ([#65](https://github.com/NatLabRockies/scikit-sundae/pull/65))
 - Using `min_step` when using the default `max_step` no longer throws an error ([#63](https://github.com/NatLabRockies/scikit-sundae/pull/63)) 
 
 ### Breaking Changes

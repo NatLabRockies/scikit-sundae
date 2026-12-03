@@ -5,9 +5,10 @@ and iterative linear solvers, root finding, and more.
 
 """
 
+from ._solver import IDA
+from ._results import IDAResult
 from ._precond import IDAPrecond
 from ._jactimes import IDAJacTimes
-from ._solver import IDA, IDAResult
 
 __all__ = [
     'IDA',
