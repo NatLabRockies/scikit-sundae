@@ -127,13 +127,6 @@ class IDA:
             any function in Python, after it has been defined.
         num_events : int, optional
             Number of events to track. The default is 0.
-        quadfn : Callable or None, optional
-            Quadrature function with signature `q(t, y, yp, qdot[, userdata])`.
-            Fills `qdot` with the integrands to `q(t) = q0 + int(qdot dt)`. If
-            None (default), no quadratures are tracked. Requires 'num_quads' be
-            set when not None. See the notes for more information.
-        num_quads : int, optional
-            Number of quadratures to track. The default is 0.
         jacfn : Callable or None, optional
             Jacobian function like `J(t, y, yp, res, cj, JJ[, userdata])`.
             The function should fill the pre-allocated memory for `JJ` with the
@@ -143,6 +136,10 @@ class IDA:
             choice: a 1D array for 'sparse' or 2D array for 'dense' and 'band'.
             Only compatible with matrix-based linear solvers. See the notes for
             more information.
+        quad : IDAQuad or None, optional
+            Quadrature function and settings. Must be an instance of IDAQuad
+            if not None (default). Requires 'q0' in 'init_step' and 'solve'.
+            See the notes for more information.
         precond : IDAPrecond or None, optional
             Preconditioner functions. Only compatible with iterative linear
             solvers. Must be an instance of IDAPrecond if not None (default).
@@ -175,21 +172,14 @@ class IDA:
 
         When any user-defined function requires data outside of their normal
         arguments, you can supply optional 'userdata'. When given, 'userdata'
-        must appear in ALL function signatures ('resfn', 'eventsfn', 'quadfn',
-        'jacfn', 'precond', and 'jactimes') even if it is not used in all
+        must appear in ALL function signatures ('resfn', 'eventsfn', 'jacfn',
+        'quad', 'precond', and 'jactimes') even if it is not used in all
         functions. This does not apply to functions that are provided as `None`.
         Note that 'userdata' only takes up one argument position; however,
         'userdata' can be any Python object. Therefore, to pass more than one
         extra argument you should pack all data into a single tuple, dict,
         dataclass, etc. and pass them all together as 'userdata'. The data can
         be unpacked as needed within the functions.
-
-        Quadratures integrate extra quantities alongside the solution without
-        adding them as states, e.g., cumulative energy or throughput. Filling
-        `qdot` in 'quadfn' gives the integrands, and the integrated values are
-        reported in the 'q' output. Quadratures are not included in the error
-        control. If their accuracy is important, tighten 'rtol' and 'atol' or
-        add the integrals as states instead.
 
         When using user-denfined Jacobians supplied via 'jacfn', the allocated
         memory for `JJ` depends on the chosen linear solver. For the 'dense' and
@@ -337,8 +327,9 @@ class IDA:
             Time derivatives for the 'y0' array, evaluated at 't0'. The length
             and indexing should be consistent with 'y0'.
         q0 : array_like[float], shape(num_quads,) or None, optional
-            Quadrature values at 't0'. Only used with 'quadfn'. If None
-            (default), quadratures start at zero.
+            Quadrature values at 't0'. Required when 'quad' is given and must
+            be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -356,7 +347,7 @@ class IDA:
         ValueError
             'y0' and 'yp0' must be the same length.
         ValueError
-            'q0' must be a 1D array with length 'num_quads'.
+            'q0' is required with 'quad', and not allowed without it.
 
         """
         return self.__IDA.init_step(t0, y0, yp0, q0)
@@ -442,8 +433,9 @@ class IDA:
             Time derivatives for the 'y0' array, evaluated at 'tspan[0]'. The
             length and indexing should be consistent with 'y0'.
         q0 : array_like[float], shape(num_quads,) or None, optional
-            Quadrature values at 'tspan[0]'. Only used with 'quadfn'. If None
-            (default), quadratures start at zero.
+            Quadrature values at 'tspan[0]'. Required when 'quad' is given and
+            must be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -459,7 +451,7 @@ class IDA:
         ValueError
             'tspan' length must be >= 2.
         ValueError
-            'q0' must be a 1D array with length 'num_quads'.
+            'q0' is required with 'quad', and not allowed without it.
 
         """
         return self.__IDA.solve(tspan, y0, yp0, q0)

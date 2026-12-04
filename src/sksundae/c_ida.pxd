@@ -60,6 +60,10 @@ cdef extern from "idas/idas.h":
     int IDAQuadReInit(void* mem, N_Vector q0)
     int IDAGetQuad(void* mem, sunrealtype* tret, N_Vector qout)
 
+    # quadrature optional input functions
+    int IDAQuadSStolerances(void* mem, sunrealtype rtol, sunrealtype atol)
+    int IDASetQuadErrCon(void* mem, sunbooleantype errcon)
+
     # solver function
     int IDASolve(void* mem, sunrealtype tend, sunrealtype* tret, N_Vector yret,
                  N_Vector ypret, int itask)
