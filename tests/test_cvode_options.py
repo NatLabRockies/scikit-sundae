@@ -3,7 +3,7 @@ import numpy as np
 import numpy.testing as npt
 
 from sksundae._cy_common import config
-from sksundae.cvode import CVODE, CVODEPrecond, CVODEJacTimes
+from sksundae.cvode import CVODE, CVODEQuad, CVODEPrecond, CVODEJacTimes
 
 has_superlu = config['SUNDIALS_SUPERLUMT_ENABLED'] == 'True'
 
@@ -22,7 +22,7 @@ def jvsolvefn(t, y, yp, v, Jv):
 
 
 def quadfn(t, y, qdot):
-    qdot[0] = y[0]
+    qdot[:] = y
 
 
 def make_eventsfn(**attrs):
@@ -60,8 +60,7 @@ invalid_types = [
     {'eventsfn': make_eventsfn(terminal=True), 'num_events': 1},
     {'eventsfn': make_eventsfn(terminal=['a']), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=1), 'num_events': 1},
-    {'quadfn': 'quadfn', 'num_quads': 1},
-    {'quadfn': quadfn, 'num_quads': 1.5},
+    {'quad': 'quad'},
     {'jacfn': 'jacfn'},
     {'linsolver': 'gmres', 'precond': 'precond'},
     {'linsolver': 'gmres', 'jactimes': 'jactimes'},
@@ -102,9 +101,7 @@ invalid_values = [
     {'eventsfn': make_eventsfn(terminal=[True] * 2), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=[2]), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=[0] * 2), 'num_events': 1},
-    {'quadfn': quadfn},
-    {'quadfn': quadfn, 'num_quads': -1},
-    {'quadfn': lambda t, qdot: None, 'num_quads': 1},
+    {'quad': CVODEQuad(lambda t, qdot: None)},
     {'precond': CVODEPrecond(None, psolvefn)},
     {'jactimes': CVODEJacTimes(None, jvsolvefn)},
 ]
@@ -146,7 +143,6 @@ ignored_options = [
     {'lband': 1},
     {'nthreads': 2},
     {'num_events': 1},
-    {'num_quads': 1},
     {'sparsity': np.eye(2), 'jacfn': lambda t, y, yp, JJ: None},
 ]
 

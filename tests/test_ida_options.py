@@ -62,7 +62,7 @@ invalid_types = [
     {'eventsfn': make_eventsfn(terminal=True), 'num_events': 1},
     {'eventsfn': make_eventsfn(terminal=['a']), 'num_events': 1},
     {'eventsfn': make_eventsfn(direction=1), 'num_events': 1},
-    {'quad': 'quadfn'},
+    {'quad': 'quad'},
     {'jacfn': 'jacfn'},
     {'linsolver': 'gmres', 'precond': 'precond'},
     {'linsolver': 'gmres', 'jactimes': 'jactimes'},

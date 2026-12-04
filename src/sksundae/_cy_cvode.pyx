@@ -28,6 +28,7 @@ from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
 from . import _checks as _chk
+from .cvode._quad import CVODEQuad
 from .cvode._precond import CVODEPrecond
 from .cvode._jactimes import CVODEJacTimes
 from .cvode._results import CVODEResult, CVODEEventsResult
@@ -149,6 +150,22 @@ cdef int _jacfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, SUNMatrix JJ,
     return 0
 
 
+cdef int _quadfn_wrapper(sunrealtype t, N_Vector yy, N_Vector qq,
+                         void* data) except -1:
+    """Wraps 'quadfn' by converting between N_Vector and ndarray types."""
+    cdef np.ndarray[DTYPE_t, ndim=1] np_yy, np_qq
+
+    aux = <AuxData> data
+    quadfn = aux.quad.quadfn
+
+    np_yy = svec2np(yy)
+    np_qq = svec2np(qq, writable=True)
+
+    _ = quadfn(t, np_yy, np_qq, *aux.args)
+
+    return 0
+
+
 cdef int _psetup_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
                          sunbooleantype jok, sunbooleantype* jcurPtr,
                          sunrealtype gamma, void* data) except -1:
@@ -241,6 +258,7 @@ cdef class AuxData:
     cdef object events_i        # list[np.ndarray], root info at each event
     cdef object events_t        # list[float], time at each event
     cdef object events_y        # list[np.ndarray], y at each event
+    cdef object events_q        # list[np.ndarray], q at each event (if quad)
 
     cdef object args            # () or (userdata,) to unpack in Callables
     cdef object rhsfn           # Callable
@@ -249,6 +267,7 @@ cdef class AuxData:
     cdef object jacfn           # Callable
     cdef object linsolver       # str
     cdef object sparsity        # csc_matrix
+    cdef object quad            # CVODEQuad
     cdef object precond         # CVODEPrecond
     cdef object jactimes        # CVODEJacTimes
 
@@ -258,7 +277,7 @@ cdef class AuxData:
         self.args = (self.userdata,) if self.userdata is not None else ()
 
         self.eventsfn = options["eventsfn"]
-        self.num_events = options["num_events"]
+        self.num_events = options["num_events"] if self.eventsfn else 0
 
         # Event settings come from 'eventsfn' attributes, else the defaults.
         # Root info and directions are C int arrays for SUNDIALS, and terminal
@@ -291,6 +310,7 @@ cdef class AuxData:
         else:
             self.np_JJ = np.empty(0, DTYPE)
 
+        self.quad = options["quad"]
         self.precond = options["precond"]
         self.jactimes = options["jactimes"]
 
@@ -301,6 +321,7 @@ cdef class AuxData:
         self.events_i = []
         self.events_t = []
         self.events_y = []
+        self.events_q = []
 
 
 cdef class _cvLSSparseDQJac:
@@ -411,12 +432,14 @@ cdef class CVODE:
     cdef N_Vector atol
     cdef N_Vector constraints
     cdef N_Vector yy
+    cdef N_Vector qq
     cdef SUNMatrix A 
     cdef SUNLinearSolver LS
     cdef sunindextype NEQ
+    cdef sunindextype NEQ_qq
     cdef AuxData aux
 
-    cdef object _size           # int
+    cdef object _size           # tuple[int] - (NEQ, NEQ_qq)
     cdef object _malloc         # bool - flag for memory allocation
     cdef object _options        # dict[str, Any]
     cdef object _initialized    # bool - flag for init_step completion
@@ -447,9 +470,8 @@ cdef class CVODE:
             "constraints_type": None,
             "eventsfn": None,
             "num_events": 0,
-            "quadfn": None,
-            "num_quads": 0,
             "jacfn": None,
+            "quad": None,
             "precond": None,
             "jactimes": None,
         }
@@ -568,6 +590,10 @@ cdef class CVODE:
             N_VDestroy(self.yy)
             self.yy = NULL
 
+        if self.qq is not NULL:
+            N_VDestroy(self.qq)
+            self.qq = NULL
+
         if self.A is not NULL:
             SUNMatDestroy(self.A)
             self.A = NULL
@@ -579,14 +605,20 @@ cdef class CVODE:
         self._size = None
         self._malloc = False
 
-    cdef _setup(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0):
+    cdef _setup(
+        self,
+        sunrealtype t0,
+        np.ndarray[DTYPE_t, ndim=1] y0,
+        object q0,
+    ):
 
         # Enumerated steps roughly correspond to the SUNDIALS CVODES docs:
         # https://sundials.readthedocs.io/en/latest/cvodes/Usage/SIM.html
 
         cdef int flag
         cdef np.ndarray np_eventsdir
-        cdef np.ndarray[DTYPE_t, ndim=1] y0_tmp, constraints_tmp
+        cdef np.ndarray[DTYPE_t, ndim=1] y0_tmp, qq_tmp
+        cdef np.ndarray[DTYPE_t, ndim=1] constraints_tmp
 
         # 1) Initialize parallel environment (skip, only use serial here)
 
@@ -687,6 +719,38 @@ cdef class CVODE:
         if flag < 0:
             raise RuntimeError("CVodeSetMaxConvFails - " + CVMESSAGES[flag])
 
+        # 15a) Set vector of initial values for quadrature variables, sized by
+        # 'q0'. See section 'Integration of pure quadrature equations' at
+        # https://sundials.readthedocs.io/en/latest/cvodes/Usage/SIM.html
+        self.NEQ_qq = 0
+        if self.aux.quad is not None:
+            self.NEQ_qq = <sunindextype> q0.size
+            self.qq = N_VNew_Serial(self.NEQ_qq, self.ctx)
+            if self.qq is NULL:
+                raise MemoryError("N_VNew_Serial returned NULL pointer for qq.")
+
+            qq_tmp = svec2np(self.qq, writable=True)
+            qq_tmp[:] = q0
+
+            # 15b) Initialize quadrature integration
+            flag = CVodeQuadInit(self.mem, _quadfn_wrapper, self.qq)
+            if flag < 0:
+                raise RuntimeError("CVodeQuadInit - " + CVMESSAGES[flag])
+
+        # 15c) Set quadrature optional inputs, i.e., error control. Not included
+        # by default, which requires no tolerances.
+        if self.aux.quad is not None and self.aux.quad.errcon:
+            rtol = <sunrealtype> self.aux.quad.rtol
+            atol = <sunrealtype> self.aux.quad.atol
+
+            flag = CVodeQuadSStolerances(self.mem, rtol, atol)
+            if flag < 0:
+                raise RuntimeError("CVQuadSStolerances - " + CVMESSAGES[flag])
+
+            flag = CVodeSetQuadErrCon(self.mem, 1)
+            if flag < 0:
+                raise RuntimeError("CVodeSetQuadErrCon - " + CVMESSAGES[flag])
+
         # 16) Specify rootfinding problem
         num_events = self._options["num_events"]
         if self.aux.eventsfn:
@@ -748,24 +812,31 @@ cdef class CVODE:
             # share constraints N_Vector, if any (NULL otherwise, unused)
             spjac._setup_constraints(self.constraints)
 
-        self._size = self.NEQ
         self._malloc = True
+        self._size = (self.NEQ, self.NEQ_qq)
         
         return flag
 
-    cdef _init_step(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0):
+    cdef _init_step(
+        self,
+        sunrealtype t0,
+        np.ndarray[DTYPE_t, ndim=1] y0,
+        object q0,
+    ):
         cdef int flag
+        cdef np.ndarray qq_tmp = None
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp
 
-        # Memory allocation and settings steps handled in _setup()... only runs
-        # on first call, or if the size of the system changes.
+        # Steps 1-16 handled in _setup()... only runs on first call, or if the
+        # size of the system (states or quadratures) changes.
+        size = (y0.size, 0 if q0 is None else q0.size)
 
         if not self._malloc:
-            flag = self._setup(t0, y0)
+            flag = self._setup(t0, y0, q0)
 
-        elif self._size != y0.size:
+        elif self._size != size:
             self._free_memory()
-            flag = self._setup(t0, y0)
+            flag = self._setup(t0, y0, q0)
 
         else:
             yy_tmp = svec2np(self.yy, writable=True)
@@ -775,19 +846,29 @@ cdef class CVODE:
             if flag < 0:
                 raise RuntimeError("CVodeReInit - " + CVMESSAGES[flag])
 
+            # Reset initial quadrature values
+            if self.qq is not NULL:
+                qq_tmp = svec2np(self.qq, writable=True)
+                qq_tmp[:] = q0
+
+                flag = CVodeQuadReInit(self.mem, self.qq)
+                if flag < 0:
+                    raise RuntimeError("CVodeQuadReInit - " + CVMESSAGES[flag])
+
         self.aux.reset_events()  # events don't carry over between inits
 
         self._initialized = True
 
-        # Construct result instance to return, using shared-mem np array
+        # Construct result instance to return, 'qq' holds the initial values
         yy_tmp = svec2np(self.yy)
+        qq_tmp = svec2np(self.qq).copy() if self.qq is not NULL else None
 
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         result = CVODEResult(
-            message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=t0, y=yy_tmp.copy(), events=events, nfev=nfev, njev=njev,
+            message=CVMESSAGES[flag], success=flag >= 0, status=flag, t=t0,
+            y=yy_tmp.copy(), q=qq_tmp, events=events, nfev=nfev, njev=njev,
         )
 
         return result
@@ -795,6 +876,7 @@ cdef class CVODE:
     cdef _step(self, sunrealtype tt, object method, object tstop):
         cdef int itask
         cdef sunrealtype tout
+        cdef np.ndarray qq_tmp = None
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp
 
         # Setup step type:
@@ -816,15 +898,18 @@ cdef class CVODE:
 
         yy_tmp = svec2np(self.yy)
 
+        if self.qq is not NULL:
+            qq_tmp = self._get_quads().copy()
+
         if flag == CV_ROOT_RETURN:
-            _ = _handle_events(self.mem, self.aux, tout, yy_tmp)
+            _ = _handle_events(self.mem, self.aux, tout, yy_tmp, qq_tmp)
 
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         result = CVODEResult(
-            message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tout, y=yy_tmp.copy(), events=events, nfev=nfev, njev=njev,
+            message=CVMESSAGES[flag], success=flag >= 0, status=flag, t=tout,
+            y=yy_tmp.copy(), q=qq_tmp, events=events, nfev=nfev, njev=njev,
         )
 
         flag = CVodeClearStopTime(self.mem)
@@ -837,8 +922,8 @@ cdef class CVODE:
         self,
         np.ndarray[DTYPE_t, ndim=1] tspan,
         np.ndarray[DTYPE_t, ndim=1] y0,
+        object q0,
     ):
-
         cdef int ind
         cdef int flag
         cdef int stop
@@ -847,8 +932,13 @@ cdef class CVODE:
         cdef sunrealtype tend
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp
         cdef np.ndarray[DTYPE_t, ndim=2] yy_out
+        cdef bint with_quads
+        cdef np.ndarray qq_tmp = None
+        cdef np.ndarray qq_out = None
 
-        _ = self._init_step(tspan[0], y0)
+        _ = self._init_step(tspan[0], y0, q0)
+
+        with_quads = self.qq is not NULL  # only allocated during setup
 
         # With more than two times, output is saved at each 'tspan' value
         # (normal). Otherwise, the integrator picks the output times (onestep)
@@ -862,6 +952,11 @@ cdef class CVODE:
 
         tt_out[0] = tspan[0]
         yy_out[0, :] = svec2np(self.yy)
+
+        # quadrature storage only exists when 'quad' was given
+        if with_quads:
+            qq_out = np.empty((nrows, self.NEQ_qq), DTYPE)
+            qq_out[0, :] = svec2np(self.qq)
 
         flag = CVodeSetStopTime(self.mem, <sunrealtype> tspan[-1])
         if flag < 0:
@@ -878,8 +973,11 @@ cdef class CVODE:
 
             yy_tmp = svec2np(self.yy)
 
+            if with_quads:
+                qq_tmp = self._get_quads()
+
             if flag == CV_ROOT_RETURN:
-                stop = _handle_events(self.mem, self.aux, tt, yy_tmp)
+                stop = _handle_events(self.mem, self.aux, tt, yy_tmp, qq_tmp)
             else:
                 stop = (flag == CV_TSTOP_RETURN) or (flag < 0)
 
@@ -891,21 +989,33 @@ cdef class CVODE:
                 tt_out = np.resize(tt_out, 2*ind)
                 yy_out = np.resize(yy_out, (2*ind, self.NEQ))
 
+                if with_quads:
+                    qq_out = np.resize(qq_out, (2*ind, self.NEQ_qq))
+
             tt_out[ind] = tt
             yy_out[ind, :] = yy_tmp
+
+            if with_quads:
+                qq_out[ind, :] = qq_tmp
 
             ind += 1
 
             if stop:
                 break
 
+        tt_out = tt_out[:ind]
+        yy_out = yy_out[:ind]
+
+        if with_quads:
+            qq_out = qq_out[:ind].copy()
+
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         # copy outputs so any unused (over-allocated) storage can be freed
         result = CVODEResult(
             message=CVMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(), events=events,
+            t=tt_out.copy(), y=yy_out.copy(), q=qq_out, events=events,
             nfev=nfev, njev=njev,
         )
 
@@ -915,11 +1025,12 @@ cdef class CVODE:
 
         return result
 
-    def init_step(self, DTYPE_t t0, object y0):
+    def init_step(self, DTYPE_t t0, object y0, object q0=None):
         
         y0 = np.asarray(y0, DTYPE)
+        q0 = self._check_q0(q0)
         
-        return self._init_step(t0, y0)
+        return self._init_step(t0, y0, q0)
 
     def step(self, DTYPE_t t, object method, object tstop):
 
@@ -937,10 +1048,11 @@ cdef class CVODE:
         
         return self._step(t, method, tstop)
 
-    def solve(self, object tspan, object y0):
+    def solve(self, object tspan, object y0, object q0=None):
 
         tspan = np.asarray(tspan, DTYPE)
         y0 = np.asarray(y0, DTYPE)
+        q0 = self._check_q0(q0)
 
         if tspan.size < 2:
             raise ValueError("'tspan' length must be >= 2.")
@@ -949,17 +1061,43 @@ cdef class CVODE:
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
-        soln = self._solve(tspan, y0)
+        soln = self._solve(tspan, y0, q0)
 
         self._initialized = False 
 
         return soln
+    
+    cdef _check_q0(self, object q0):
+        """Return 'q0' as an array, or None. Required if and only if 'quad'."""
+        if self._options["quad"] is None and q0 is None:
+            return None
+        elif self._options["quad"] is None:
+            raise ValueError("'q0' requires the 'quad' option.")
+        elif q0 is None:
+            raise ValueError("'q0' is required when 'quad' is set.")
+
+        q0 = np.asarray(q0, DTYPE)
+        if q0.ndim != 1 or q0.size == 0:
+            raise ValueError("'q0' must be a non-empty 1D array.")
+
+        return q0
+
+    cdef _get_quads(self):
+        """Fill 'qq' with quadratures at the last output time, return a view."""
+        cdef sunrealtype tt
+
+        flag = CVodeGetQuad(self.mem, &tt, self.qq)
+        if flag < 0:
+            raise RuntimeError("CVodeGetQuad - " + CVMESSAGES[flag])
+
+        return svec2np(self.qq)
 
     def __dealloc__(self):
         self._free_memory()
 
 
-cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp):
+cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
+                    np.ndarray qq_tmp):
 
     cdef int flag
     cdef int stop
@@ -973,6 +1111,9 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp):
     aux.events_t.append(tt)
     aux.events_y.append(yy_tmp.copy())
 
+    if qq_tmp is not None:
+        aux.events_q.append(qq_tmp.copy())
+
     aux.events_cnt[i_tmp != 0] += 1
     if any(aux.events_cnt >= aux.events_max):
         stop = 1
@@ -982,15 +1123,21 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp):
     return stop
 
 
-cdef _collect_events(AuxData aux, sunindextype NEQ):
+cdef _collect_events(AuxData aux, sunindextype NEQ, sunindextype NEQ_qq):
     """Return the events group, or None if 'eventsfn' was not given."""
     if aux.eventsfn is None:
         return None
+
+    if aux.quad is None:
+        q = None
+    else:
+        q = np.array(aux.events_q, DTYPE).reshape(-1, NEQ_qq)
 
     return CVODEEventsResult(
         t=np.array(aux.events_t, DTYPE),
         i=np.array(aux.events_i, INT_TYPE).reshape(-1, aux.num_events),
         y=np.array(aux.events_y, DTYPE).reshape(-1, NEQ),
+        q=q
     )
 
 
@@ -1087,18 +1234,6 @@ def _check_options(options: dict) -> None:
         expected = (3 + with_userdata,)
         _ = _check_signature("eventsfn", eventsfn, expected)
 
-    # quadfn and num_quads
-    _chk.check_quads(options)
-
-    quadfn = options["quadfn"]
-    if quadfn is None:
-        pass
-    elif not isinstance(quadfn, Callable):
-        raise TypeError("'quadfn' must be type Callable.")
-    else:
-        expected = (3 + with_userdata,)
-        _ = _check_signature("quadfn", quadfn, expected)
-
     # jacfn
     jacfn = options["jacfn"]
     if jacfn is None:
@@ -1117,6 +1252,16 @@ def _check_options(options: dict) -> None:
     if (sparsity is not None) and (jacfn is not None):
         warn("Custom sparse Jacobian approximation will be ignored in favor of"
              " the user-defined 'jacfn'.")
+
+    # quad
+    quad = options["quad"]
+    if quad is None:
+        pass
+    elif not isinstance(quad, CVODEQuad):
+        raise TypeError("'quad' must be type CVODEQuad.")
+    else:
+        expected = (3 + with_userdata,)
+        _ = _check_signature("quad.quadfn", quad.quadfn, expected)
 
     # precond
     precond = options["precond"]

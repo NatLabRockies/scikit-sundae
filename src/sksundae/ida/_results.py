@@ -70,8 +70,8 @@ class IDAResult(RichResult):
             State variable time derivate values at each solution time. Row
             and column indexing matches 'y'.
         q : ndarray, shape(n, num_quads) or None
-            Quadrature values at each solution time, or None if 'quadfn' was
-            None. Rows correspond to indices in 't'.
+            Quadrature values at each solution time, or None if no quadratures.
+            Each row corresponds to a time point in 't'.
         events : RichResult or None
             Grouped event outputs, or None if 'eventsfn' was None. The group
             is present even if no events were found, with entries below:
@@ -83,7 +83,7 @@ class IDAResult(RichResult):
                 * y : ndarray, shape(k, m) - state variables at each 't[k]'.
                 * yp : ndarray, shape(k, m) - time derivatives at each 't[k]'.
                 * q : ndarray, shape(k, num_quads) or None - quadratures at
-                  each 't[k]', or None if 'quadfn' was None.
+                  each 't[k]', or None if no quadratures.
 
         nfev : int
             Number of times that 'resfn' was evaluated.

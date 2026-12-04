@@ -259,7 +259,7 @@ cdef class AuxData:
     cdef object events_t        # list[float], time at each event
     cdef object events_y        # list[np.ndarray], y at each event
     cdef object events_yp       # list[np.ndarray], yp at each event
-    cdef object events_q        # list[np.ndarray], q at each event (if quads)
+    cdef object events_q        # list[np.ndarray], q at each event (if quad)
 
     cdef object args            # () or (userdata,) to unpack in Callables
     cdef object resfn           # Callable
@@ -592,7 +592,7 @@ cdef class IDA:
 
     cdef _free_memory(self):
         if self.mem is not NULL:
-            IDAFree(&self.mem)  # also frees quad problem
+            IDAFree(&self.mem)
             self.mem = NULL
 
         if self.ctx is not NULL:
@@ -758,7 +758,7 @@ cdef class IDA:
         self.NEQ_qq = 0
         if self.aux.quad is not None:
             self.NEQ_qq = <sunindextype> q0.size
-            self.qq = N_VNew_Serial(<sunindextype> q0.size, self.ctx)
+            self.qq = N_VNew_Serial(self.NEQ_qq, self.ctx)
             if self.qq is NULL:
                 raise MemoryError("N_VNew_Serial returned NULL pointer for qq.")
 
@@ -858,14 +858,18 @@ cdef class IDA:
             # share constraints N_Vector, if any (NULL otherwise, unused)
             spjac._setup_constraints(self.constraints)
 
-        self._size = (self.NEQ, self.NEQ_qq)
         self._malloc = True
+        self._size = (self.NEQ, self.NEQ_qq)
 
         return flag
 
-    cdef _init_step(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0,
-                    np.ndarray[DTYPE_t, ndim=1] yp0, object q0):
-
+    cdef _init_step(
+        self,
+        sunrealtype t0,
+        np.ndarray[DTYPE_t, ndim=1] y0,
+        np.ndarray[DTYPE_t, ndim=1] yp0,
+        object q0,
+    ):
         cdef int flag
         cdef int ic_opt
         cdef sunrealtype ic_t0
@@ -999,7 +1003,6 @@ cdef class IDA:
         np.ndarray[DTYPE_t, ndim=1] yp0,
         object q0,
     ):
-
         cdef int ind
         cdef int flag
         cdef int stop
