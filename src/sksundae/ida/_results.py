@@ -10,7 +10,7 @@ from sksundae.utils._rich_result import RichResult
 class IDAEventsResult(RichResult):
     """Grouped event outputs."""
 
-    _order_keys = ['t', 'i', 'y', 'yp']
+    _order_keys = ['t', 'i', 'y', 'yp', 'q']
 
     def _summary(self) -> str:
         return f"{self.t.size} found"
@@ -26,6 +26,7 @@ class IDAResult(RichResult):
         't',
         'y',
         'yp',
+        'q',
         'events',
         'nfev',
         'njev',
@@ -68,6 +69,9 @@ class IDAResult(RichResult):
         yp : ndarray, shape(n, m)
             State variable time derivate values at each solution time. Row
             and column indexing matches 'y'.
+        q : ndarray, shape(n, num_quads) or None
+            Quadrature values at each solution time, or None if 'quadfn' was
+            None. Rows correspond to indices in 't'.
         events : RichResult or None
             Grouped event outputs, or None if 'eventsfn' was None. The group
             is present even if no events were found, with entries below:
@@ -78,6 +82,8 @@ class IDAResult(RichResult):
                   the zero-crossing (-1 decreasing, +1 increasing).
                 * y : ndarray, shape(k, m) - state variables at each 't[k]'.
                 * yp : ndarray, shape(k, m) - time derivatives at each 't[k]'.
+                * q : ndarray, shape(k, num_quads) or None - quadratures at
+                  each 't[k]', or None if 'quadfn' was None.
 
         nfev : int
             Number of times that 'resfn' was evaluated.
@@ -93,6 +99,10 @@ class IDAResult(RichResult):
 
         Notes
         -----
+        Solutions from the solver's `init_step` and `step` are only for one
+        integration step and therefore collapse the solution shapes along that
+        dimension.
+
         Terminal events are appended to the end of 't', 'y', and 'yp'. However,
         if an event was not terminal then it will only appear in 'events' and
         not within the main output arrays. Events are reset each time the
