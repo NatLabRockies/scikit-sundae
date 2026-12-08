@@ -194,8 +194,7 @@ def check_constraints(options: dict) -> None:
         )
     elif idx is not None and len(idx) != len(types):
         raise ValueError(
-            "'constraints_idx' and 'constraints_type' lengths must be the"
-            " same."
+            "'constraints_idx' and 'constraints_type' lengths must be the same."
         )
 
 
@@ -203,8 +202,17 @@ def check_event_attrs(options: dict) -> None:
     """Check optional 'eventsfn.terminal' and 'eventsfn.direction' values."""
     eventsfn = options['eventsfn']
     num_events = options['num_events']
-    if eventsfn is None:
+
+    # consistency between eventsfn and num_events
+    if eventsfn and not num_events:
+        raise ValueError("'num_events' cannot be 0 if 'eventsfn' is set.")
+    elif num_events and not eventsfn:
+        warn("'num_events' will be ignored since 'eventsfn' is not set.")
+
+    if eventsfn is None:  # no events function, nothing else to check
         return
+
+    check_int(options, 'num_events', low=0)
 
     # terminal, defaults to all True
     terminal = getattr(eventsfn, 'terminal', [True] * num_events)

@@ -6,6 +6,7 @@ cdef extern from "cvodes/cvodes.h":
     # user-supplied functions
     ctypedef int (*CVRhsFn)(sunrealtype t, N_Vector yy, N_Vector yp, void* data) except -1
     ctypedef int (*CVRootFn)(sunrealtype t, N_Vector yy, sunrealtype* ee, void* data) except -1
+    ctypedef int (*CVQuadRhsFn)(sunrealtype t, N_Vector yy, N_Vector qq, void* data) except -1
 
     # imethod
     int CV_ADAMS
@@ -49,6 +50,15 @@ cdef extern from "cvodes/cvodes.h":
 
     # rootfinding optional input functions
     int CVodeSetRootDirection(void* mem, int* direction)
+
+    # quadrature initialization and extraction functions
+    int CVodeQuadInit(void* mem, CVQuadRhsFn quadfn, N_Vector q0)
+    int CVodeQuadReInit(void* mem, N_Vector q0)
+    int CVodeGetQuad(void* mem, sunrealtype* tret, N_Vector qout)
+
+    # quadrature optional input functions
+    int CVodeQuadSStolerances(void* mem, sunrealtype rtol, sunrealtype atol)
+    int CVodeSetQuadErrCon(void* mem, sunbooleantype errcon)
 
     # solver function
     int CVode(void* mem, sunrealtype tend, N_Vector yret, sunrealtype* tret, 

@@ -10,7 +10,7 @@ from sksundae.utils._rich_result import RichResult
 class CVODEEventsResult(RichResult):
     """Grouped event outputs."""
 
-    _order_keys = ['t', 'i', 'y']
+    _order_keys = ['t', 'i', 'y', 'q']
 
     def _summary(self) -> str:
         return f"{self.t.size} found"
@@ -25,6 +25,7 @@ class CVODEResult(RichResult):
         'status',
         't',
         'y',
+        'q',
         'events',
         'nfev',
         'njev',
@@ -63,6 +64,9 @@ class CVODEResult(RichResult):
         y : ndarray, shape(n, m)
             State variable values at each solution time. Rows correspond to
             indices in 't' and columns match indexing from 'y0'.
+        q : ndarray, shape(n, num_quads) or None
+            Quadrature values at each solution time, or None if no quadratures.
+            Each row corresponds to a time point in 't'.
         events : RichResult or None
             Grouped event outputs, or None if 'eventsfn' was None. The group
             is present even if no events were found, with entries below:
@@ -72,6 +76,8 @@ class CVODEResult(RichResult):
                   occurred at 't[k]', with the sign giving the direction of
                   the zero-crossing (-1 decreasing, +1 increasing).
                 * y : ndarray, shape(k, m) - state variables at each 't[k]'.
+                * q : ndarray, shape(k, num_quads) or None - quadratures at
+                  each 't[k]', or None if no quadratures.
 
         nfev : int
             Number of times that 'rhsfn' was evaluated.

@@ -65,6 +65,26 @@ def test_ida_signature_checks():
         _ = ida_signature('rhsfn', resfn_long, (4, 5))
 
 
+def test_ida_quadfn_signature_checks():
+
+    def quadfn(t, y, yp, qdot):
+        pass
+
+    def quadfn_w_data(t, y, yp, qdot, userdata):
+        pass
+
+    # other callables must use the same form as 'resfn', i.e., with or
+    # without userdata, which sets the expected number of args
+    assert ida_signature('quadfn', quadfn, (4,)) is None
+    assert ida_signature('quadfn', quadfn_w_data, (5,)) is None
+
+    with pytest.raises(ValueError, match="inconsistent with 'resfn'"):
+        _ = ida_signature('quadfn', quadfn, (5,))
+
+    with pytest.raises(ValueError, match="inconsistent with 'resfn'"):
+        _ = ida_signature('quadfn', quadfn_w_data, (4,))
+
+
 class CVODETestClass:
 
     def rhsfn_1(self, t, y, yp):
@@ -125,3 +145,23 @@ def test_cvode_signature_checks():
 
     with pytest.raises(ValueError):
         _ = cvode_signature('rhsfn', rhsfn_long, (3, 4))
+
+
+def test_cvode_quadfn_signature_checks():
+
+    def quadfn(t, y, qdot):
+        pass
+
+    def quadfn_w_data(t, y, qdot, userdata):
+        pass
+
+    # other callables must use the same form as 'rhsfn', i.e., with or
+    # without userdata, which sets the expected number of args
+    assert cvode_signature('quadfn', quadfn, (3,)) is None
+    assert cvode_signature('quadfn', quadfn_w_data, (4,)) is None
+
+    with pytest.raises(ValueError, match="inconsistent with 'rhsfn'"):
+        _ = cvode_signature('quadfn', quadfn, (4,))
+
+    with pytest.raises(ValueError, match="inconsistent with 'rhsfn'"):
+        _ = cvode_signature('quadfn', quadfn_w_data, (3,))

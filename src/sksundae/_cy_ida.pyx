@@ -28,6 +28,7 @@ from ._cy_common import DTYPE, INT_TYPE  # Python precisions
 
 # Local python dependencies
 from . import _checks as _chk
+from .ida._quad import IDAQuad
 from .ida._precond import IDAPrecond
 from .ida._jactimes import IDAJacTimes
 from .ida._results import IDAResult, IDAEventsResult
@@ -125,7 +126,7 @@ cdef int _eventsfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp,
     np_ee = sptr2np(ee, aux.num_events, writable=True)
 
     _ = aux.eventsfn(t, np_yy, np_yp, np_ee, *aux.args)
-    
+
     return 0
 
 
@@ -144,6 +145,23 @@ cdef int _jacfn_wrapper(sunrealtype t, sunrealtype cj, N_Vector yy, N_Vector yp,
     _ = aux.jacfn(t, np_yy, np_yp, np_rr, cj, aux.np_JJ, *aux.args)
 
     np2smat(aux.np_JJ, JJ, aux.sparsity)
+
+    return 0
+
+
+cdef int _quadfn_wrapper(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector qq,
+                         void* data) except -1:
+    """Wraps 'quadfn' by converting between N_Vector and ndarray types."""
+    cdef np.ndarray[DTYPE_t, ndim=1] np_yy, np_yp, np_qq
+
+    aux = <AuxData> data
+    quadfn = aux.quad.quadfn
+
+    np_yy = svec2np(yy)
+    np_yp = svec2np(yp)
+    np_qq = svec2np(qq, writable=True)
+
+    _ = quadfn(t, np_yy, np_yp, np_qq, *aux.args)
 
     return 0
 
@@ -241,6 +259,7 @@ cdef class AuxData:
     cdef object events_t        # list[float], time at each event
     cdef object events_y        # list[np.ndarray], y at each event
     cdef object events_yp       # list[np.ndarray], yp at each event
+    cdef object events_q        # list[np.ndarray], q at each event (if quad)
 
     cdef object args            # () or (userdata,) to unpack in Callables
     cdef object resfn           # Callable
@@ -249,6 +268,7 @@ cdef class AuxData:
     cdef object jacfn           # Callable
     cdef object linsolver       # str
     cdef object sparsity        # csc_matrix
+    cdef object quad            # IDAQuad
     cdef object precond         # IDAPrecond
     cdef object jactimes        # IDAJacTimes
 
@@ -258,7 +278,7 @@ cdef class AuxData:
         self.args = (self.userdata,) if self.userdata is not None else ()
 
         self.eventsfn = options["eventsfn"]
-        self.num_events = options["num_events"]
+        self.num_events = options["num_events"] if self.eventsfn else 0
 
         # Event settings come from 'eventsfn' attributes, else the defaults.
         # Root info and directions are C int arrays for SUNDIALS, and terminal
@@ -291,6 +311,7 @@ cdef class AuxData:
         else:
             self.np_JJ = np.empty(0, DTYPE)
 
+        self.quad = options["quad"]
         self.precond = options["precond"]
         self.jactimes = options["jactimes"]
 
@@ -302,6 +323,7 @@ cdef class AuxData:
         self.events_t = []
         self.events_y = []
         self.events_yp = []
+        self.events_q = []
 
 
 cdef class _idaLSSparseDQJac:
@@ -433,12 +455,14 @@ cdef class IDA:
     cdef N_Vector constraints
     cdef N_Vector yy
     cdef N_Vector yp
-    cdef SUNMatrix A 
+    cdef N_Vector qq
+    cdef SUNMatrix A
     cdef SUNLinearSolver LS
     cdef sunindextype NEQ
+    cdef sunindextype NEQ_qq
     cdef AuxData aux
 
-    cdef object _size           # int
+    cdef object _size           # tuple[int] - (NEQ, NEQ_qq)
     cdef object _malloc         # bool - flag for memory allocation
     cdef object _options        # dict[str, Any]
     cdef object _initialized    # bool - flag for init_step completion
@@ -472,6 +496,7 @@ cdef class IDA:
             "eventsfn": None,
             "num_events": 0,
             "jacfn": None,
+            "quad": None,
             "precond": None,
             "jactimes": None,
         }
@@ -594,6 +619,10 @@ cdef class IDA:
             N_VDestroy(self.yp)
             self.yp = NULL
 
+        if self.qq is not NULL:
+            N_VDestroy(self.qq)
+            self.qq = NULL
+
         if self.A is not NULL:
             SUNMatDestroy(self.A)
             self.A = NULL
@@ -605,15 +634,20 @@ cdef class IDA:
         self._size = None
         self._malloc = False
 
-    cdef _setup(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0,
-                np.ndarray[DTYPE_t, ndim=1] yp0):
+    cdef _setup(
+        self,
+        sunrealtype t0,
+        np.ndarray[DTYPE_t, ndim=1] y0,
+        np.ndarray[DTYPE_t, ndim=1] yp0,
+        object q0,
+    ):
 
         # Enumerated steps below correspond to the SUNDIALS IDAS documentation:
         # https://sundials.readthedocs.io/en/latest/idas/Usage/SIM.html
 
         cdef int flag
         cdef np.ndarray np_eventsdir
-        cdef np.ndarray[DTYPE_t, ndim=1] y0_tmp, yp0_tmp
+        cdef np.ndarray[DTYPE_t, ndim=1] y0_tmp, yp0_tmp, qq_tmp
         cdef np.ndarray[DTYPE_t, ndim=1] algidx_tmp, constraints_tmp
 
         # 1) Initialize parallel environment (skip, only use serial here)
@@ -718,6 +752,38 @@ cdef class IDA:
         if flag < 0:
             raise RuntimeError("IDASetMaxConvFails - " + IDAMESSAGES[flag])
 
+        # 13a) Set vector of initial values for quadrature variables, sized by
+        # 'q0'. See section 'Integration of pure quadrature equations' at
+        # https://sundials.readthedocs.io/en/latest/idas/Usage/SIM.html
+        self.NEQ_qq = 0
+        if self.aux.quad is not None:
+            self.NEQ_qq = <sunindextype> q0.size
+            self.qq = N_VNew_Serial(self.NEQ_qq, self.ctx)
+            if self.qq is NULL:
+                raise MemoryError("N_VNew_Serial returned NULL pointer for qq.")
+
+            qq_tmp = svec2np(self.qq, writable=True)
+            qq_tmp[:] = q0
+
+            # 13b) Initialize quadrature integration
+            flag = IDAQuadInit(self.mem, _quadfn_wrapper, self.qq)
+            if flag < 0:
+                raise RuntimeError("IDAQuadInit - " + IDAMESSAGES[flag])
+
+        # 13c) Set quadrature optional inputs, i.e., error control. Not included
+        # by default, which requires no tolerances.
+        if self.aux.quad is not None and self.aux.quad.errcon:
+            rtol = <sunrealtype> self.aux.quad.rtol
+            atol = <sunrealtype> self.aux.quad.atol
+
+            flag = IDAQuadSStolerances(self.mem, rtol, atol)
+            if flag < 0:
+                raise RuntimeError("IDAQuadSStolerances - " + IDAMESSAGES[flag])
+
+            flag = IDASetQuadErrCon(self.mem, 1)
+            if flag < 0:
+                raise RuntimeError("IDASetQuadErrCon - " + IDAMESSAGES[flag])
+
         # 14) Specify rootfinding problem
         num_events = self._options["num_events"]
         if self.aux.eventsfn:
@@ -792,28 +858,34 @@ cdef class IDA:
             # share constraints N_Vector, if any (NULL otherwise, unused)
             spjac._setup_constraints(self.constraints)
 
-        self._size = self.NEQ
         self._malloc = True
+        self._size = (self.NEQ, self.NEQ_qq)
 
         return flag
 
-    cdef _init_step(self, sunrealtype t0, np.ndarray[DTYPE_t, ndim=1] y0,
-                    np.ndarray[DTYPE_t, ndim=1] yp0):
-
+    cdef _init_step(
+        self,
+        sunrealtype t0,
+        np.ndarray[DTYPE_t, ndim=1] y0,
+        np.ndarray[DTYPE_t, ndim=1] yp0,
+        object q0,
+    ):
         cdef int flag
         cdef int ic_opt
         cdef sunrealtype ic_t0
+        cdef np.ndarray qq_tmp = None
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp, yp_tmp
 
         # Steps 1-15 handled in _setup()... only runs on first call, or if the
-        # size of the system changes.
+        # size of the system (states or quadratures) changes.
+        size = (y0.size, 0 if q0 is None else q0.size)
 
         if not self._malloc:
-            flag = self._setup(t0, y0, yp0)
+            flag = self._setup(t0, y0, yp0, q0)
 
-        elif self._size != y0.size:
+        elif self._size != size:
             self._free_memory()
-            flag = self._setup(t0, y0, yp0)
+            flag = self._setup(t0, y0, yp0, q0)
 
         else:
             yy_tmp = svec2np(self.yy, writable=True)
@@ -825,6 +897,15 @@ cdef class IDA:
             flag = IDAReInit(self.mem, t0, self.yy, self.yp)
             if flag < 0:
                 raise RuntimeError("IDAReInit - " + IDAMESSAGES[flag])
+
+            # Reset initial quadrature values
+            if self.qq is not NULL:
+                qq_tmp = svec2np(self.qq, writable=True)
+                qq_tmp[:] = q0
+
+                flag = IDAQuadReInit(self.mem, self.qq)
+                if flag < 0:
+                    raise RuntimeError("IDAQuadReInit - " + IDAMESSAGES[flag])
 
         # 16) Correct initial values
         calc_initcond = self._options["calc_initcond"]
@@ -852,16 +933,17 @@ cdef class IDA:
         
         self._initialized = True
 
-        # Construct result instance to return
+        # Construct result instance to return, 'qq' holds the initial values
         yy_tmp = svec2np(self.yy)
         yp_tmp = svec2np(self.yp)
+        qq_tmp = svec2np(self.qq).copy() if self.qq is not NULL else None
 
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=t0, y=yy_tmp.copy(), yp=yp_tmp.copy(), events=events,
+            t=t0, y=yy_tmp.copy(), yp=yp_tmp.copy(), q=qq_tmp, events=events,
             nfev=nfev, njev=njev,
         )
 
@@ -870,6 +952,7 @@ cdef class IDA:
     cdef _step(self, sunrealtype tt, object method, object tstop):
         cdef int itask
         cdef sunrealtype tout
+        cdef np.ndarray qq_tmp = None
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp, yp_tmp
 
         # Setup step type:
@@ -882,7 +965,7 @@ cdef class IDA:
             flag = IDASetStopTime(self.mem, <sunrealtype> tstop)
             if flag < 0:
                 raise RuntimeError("IDASetStopTime - " + IDAMESSAGES[flag])
-        
+
         # 17) Advance solution in time
         flag = IDASolve(self.mem, tt, &tout, self.yy, self.yp, itask)
 
@@ -892,15 +975,18 @@ cdef class IDA:
         yy_tmp = svec2np(self.yy)
         yp_tmp = svec2np(self.yp)
 
+        if self.qq is not NULL:
+            qq_tmp = self._get_quads().copy()
+
         if flag == IDA_ROOT_RETURN:
-            _ = _handle_events(self.mem, self.aux, tout, yy_tmp, yp_tmp)
+            _ = _handle_events(self.mem, self.aux, tout, yy_tmp, yp_tmp, qq_tmp)
 
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tout, y=yy_tmp.copy(), yp=yp_tmp.copy(), events=events,
+            t=tout, y=yy_tmp.copy(), yp=yp_tmp.copy(), q=qq_tmp, events=events,
             nfev=nfev, njev=njev,
         )
 
@@ -915,8 +1001,8 @@ cdef class IDA:
         np.ndarray[DTYPE_t, ndim=1] tspan,
         np.ndarray[DTYPE_t, ndim=1] y0,
         np.ndarray[DTYPE_t, ndim=1] yp0,
+        object q0,
     ):
-
         cdef int ind
         cdef int flag
         cdef int stop
@@ -925,8 +1011,13 @@ cdef class IDA:
         cdef sunrealtype tend
         cdef np.ndarray[DTYPE_t, ndim=1] yy_tmp, yp_tmp
         cdef np.ndarray[DTYPE_t, ndim=2] yy_out, yp_out
+        cdef bint with_quads
+        cdef np.ndarray qq_tmp = None
+        cdef np.ndarray qq_out = None
 
-        _ = self._init_step(tspan[0], y0, yp0)
+        _ = self._init_step(tspan[0], y0, yp0, q0)
+
+        with_quads = self.qq is not NULL  # only allocated during setup
 
         # With more than two times, output is saved at each 'tspan' value
         # (normal). Otherwise, the integrator picks the output times (onestep)
@@ -942,6 +1033,11 @@ cdef class IDA:
         tt_out[0] = tspan[0]
         yy_out[0, :] = svec2np(self.yy)
         yp_out[0, :] = svec2np(self.yp)
+
+        # quadrature storage only exists when 'quad' was given
+        if with_quads:
+            qq_out = np.empty((nrows, self.NEQ_qq), DTYPE)
+            qq_out[0, :] = svec2np(self.qq)
 
         flag = IDASetStopTime(self.mem, <sunrealtype> tspan[-1])
         if flag < 0:
@@ -959,8 +1055,13 @@ cdef class IDA:
             yy_tmp = svec2np(self.yy)
             yp_tmp = svec2np(self.yp)
 
+            if with_quads:
+                qq_tmp = self._get_quads()
+
             if flag == IDA_ROOT_RETURN:
-                stop = _handle_events(self.mem, self.aux, tt, yy_tmp, yp_tmp)
+                stop = _handle_events(
+                    self.mem, self.aux, tt, yy_tmp, yp_tmp, qq_tmp
+                )
             else:
                 stop = (flag == IDA_TSTOP_RETURN) or (flag < 0)
 
@@ -973,23 +1074,36 @@ cdef class IDA:
                 yy_out = np.resize(yy_out, (2*ind, self.NEQ))
                 yp_out = np.resize(yp_out, (2*ind, self.NEQ))
 
+                if with_quads:
+                    qq_out = np.resize(qq_out, (2*ind, self.NEQ_qq))
+
             tt_out[ind] = tt
             yy_out[ind, :] = yy_tmp
             yp_out[ind, :] = yp_tmp
+
+            if with_quads:
+                qq_out[ind, :] = qq_tmp
 
             ind += 1
 
             if stop:
                 break
 
+        tt_out = tt_out[:ind]
+        yy_out = yy_out[:ind]
+        yp_out = yp_out[:ind]
+
+        if with_quads:
+            qq_out = qq_out[:ind].copy()
+
         nfev, njev = _collect_stats(self.mem)
-        events = _collect_events(self.aux, self.NEQ)
+        events = _collect_events(self.aux, self.NEQ, self.NEQ_qq)
 
         # copy outputs so any unused (over-allocated) storage can be freed
         result = IDAResult(
             message=IDAMESSAGES[flag], success=flag >= 0, status=flag,
-            t=tt_out[:ind].copy(), y=yy_out[:ind].copy(),
-            yp=yp_out[:ind].copy(), events=events, nfev=nfev, njev=njev,
+            t=tt_out.copy(), y=yy_out.copy(), yp=yp_out.copy(), q=qq_out,
+            events=events, nfev=nfev, njev=njev,
         )
 
         flag = IDAClearStopTime(self.mem)
@@ -998,12 +1112,13 @@ cdef class IDA:
 
         return result
 
-    def init_step(self, DTYPE_t t0, object y0, object yp0):
-        
+    def init_step(self, DTYPE_t t0, object y0, object yp0, object q0=None):
+
         y0 = np.asarray(y0, DTYPE)
         yp0 = np.asarray(yp0, DTYPE)
-        
-        return self._init_step(t0, y0, yp0)
+        q0 = self._check_q0(q0)
+
+        return self._init_step(t0, y0, yp0, q0)
 
     def step(self, DTYPE_t t, object method, object tstop):
 
@@ -1021,11 +1136,12 @@ cdef class IDA:
         
         return self._step(t, method, tstop)
 
-    def solve(self, object tspan, object y0, object yp0):
+    def solve(self, object tspan, object y0, object yp0, object q0=None):
 
         tspan = np.asarray(tspan, DTYPE)
         y0 = np.asarray(y0, DTYPE)
         yp0 = np.asarray(yp0, DTYPE)
+        q0 = self._check_q0(q0)
 
         if tspan.size < 2:
             raise ValueError("'tspan' length must be >= 2.")
@@ -1034,18 +1150,43 @@ cdef class IDA:
         if not all(diff > 0) ^ all(diff < 0):
             raise ValueError("'tspan' must strictly increase or decrease.")
 
-        soln = self._solve(tspan, y0, yp0)
+        soln = self._solve(tspan, y0, yp0, q0)
 
-        self._initialized = False 
+        self._initialized = False
 
         return soln
+
+    cdef _check_q0(self, object q0):
+        """Return 'q0' as an array, or None. Required if and only if 'quad'."""
+        if self._options["quad"] is None and q0 is None:
+            return None
+        elif self._options["quad"] is None:
+            raise ValueError("'q0' requires the 'quad' option.")
+        elif q0 is None:
+            raise ValueError("'q0' is required when 'quad' is set.")
+
+        q0 = np.asarray(q0, DTYPE)
+        if q0.ndim != 1 or q0.size == 0:
+            raise ValueError("'q0' must be a non-empty 1D array.")
+
+        return q0
+
+    cdef _get_quads(self):
+        """Fill 'qq' with quadratures at the last output time, return a view."""
+        cdef sunrealtype tt
+
+        flag = IDAGetQuad(self.mem, &tt, self.qq)
+        if flag < 0:
+            raise RuntimeError("IDAGetQuad - " + IDAMESSAGES[flag])
+
+        return svec2np(self.qq)
 
     def __dealloc__(self):
         self._free_memory()
 
 
 cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
-                    np.ndarray yp_tmp):
+                    np.ndarray yp_tmp, np.ndarray qq_tmp):
 
     cdef int flag
     cdef int stop
@@ -1060,6 +1201,9 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
     aux.events_y.append(yy_tmp.copy())
     aux.events_yp.append(yp_tmp.copy())
 
+    if qq_tmp is not None:
+        aux.events_q.append(qq_tmp.copy())
+
     aux.events_cnt[i_tmp != 0] += 1
     if any(aux.events_cnt >= aux.events_max):
         stop = 1
@@ -1069,16 +1213,22 @@ cdef _handle_events(void* mem, AuxData aux, sunrealtype tt, np.ndarray yy_tmp,
     return stop
 
 
-cdef _collect_events(AuxData aux, sunindextype NEQ):
+cdef _collect_events(AuxData aux, sunindextype NEQ, sunindextype NEQ_qq):
     """Return the events group, or None if 'eventsfn' was not given."""
     if aux.eventsfn is None:
         return None
+
+    if aux.quad is None:
+        q = None
+    else:
+        q = np.array(aux.events_q, DTYPE).reshape(-1, NEQ_qq)
 
     return IDAEventsResult(
         t=np.array(aux.events_t, DTYPE),
         i=np.array(aux.events_i, INT_TYPE).reshape(-1, aux.num_events),
         y=np.array(aux.events_y, DTYPE).reshape(-1, NEQ),
         yp=np.array(aux.events_yp, DTYPE).reshape(-1, NEQ),
+        q=q,
     )
 
 
@@ -1170,7 +1320,9 @@ def _check_options(options: dict) -> None:
     # constraints_idx, constraints_type
     _chk.check_constraints(options)
 
-    # eventsfn
+    # eventsfn (w/ terminal, direction) and num_events
+    _chk.check_event_attrs(options)
+
     eventsfn = options["eventsfn"]
     if eventsfn is None:
         pass
@@ -1180,24 +1332,6 @@ def _check_options(options: dict) -> None:
         expected = (4 + with_userdata,)
         _ = _check_signature("eventsfn", eventsfn, expected)
 
-    # num_events
-    num_events = options["num_events"]    
-    if num_events == 0:
-        pass
-    elif not isinstance(num_events, Integral):
-        raise TypeError("'num_events' must be type int.")
-    elif num_events < 0:
-        raise ValueError("'num_events' must be positive or zero.")
-
-    # consistency between eventsfn and num_events
-    if eventsfn and not num_events:
-        raise ValueError("'num_events' cannot be 0 if 'eventsfn' is set.")
-    elif num_events and not eventsfn:
-        warn("'num_events' will be ignored since 'eventsfn' is not set.")
-
-    # eventsfn.terminal and eventsfn.direction, if eventsfn is not None
-    _chk.check_event_attrs(options)
-        
     # jacfn
     jacfn = options["jacfn"]
     if jacfn is None:
@@ -1216,6 +1350,16 @@ def _check_options(options: dict) -> None:
     if (sparsity is not None) and (jacfn is not None):
         warn("Custom sparse Jacobian approximation will be ignored in favor of"
              " the user-defined 'jacfn'.")
+
+    # quad
+    quad = options["quad"]
+    if quad is None:
+        pass
+    elif not isinstance(quad, IDAQuad):
+        raise TypeError("'quad' must be type IDAQuad.")
+    else:
+        expected = (4 + with_userdata,)
+        _ = _check_signature("quad.quadfn", quad.quadfn, expected)
 
     # precond
     precond = options["precond"]

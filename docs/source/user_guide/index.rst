@@ -4,7 +4,7 @@ Welcome to the scikit-SUNDAE user guide, your comprehensive resource for getting
 
 In this guide, you'll also learn about the numerical solvers wrapped by scikit-SUNDAE, including the popular CVODE and IDA solvers, which are used to solve initial value problems for ordinary differential equations (ODEs) and differential-algebraic equations (DAEs), respectively.
 
-This guide offers a basic tutorial to help you get started. You'll also find descriptions of the solver configurations and the various options for customizing their behavior to suit your specific use case. For more technical users, detailed documentation on the linear solvers, event functions, and Jacobians will ensure you can fully utilize the flexibility of the package in complex workflows.
+This guide offers a basic tutorial to help you get started. You'll also find descriptions of the solver configurations and the various options for customizing their behavior to suit your specific use case. For more technical users, detailed documentation on the linear solvers, event functions, Jacobians, and quadratures will ensure you can fully utilize the flexibility of the package in complex workflows.
 
 Each section is designed to give you the information you need in a straightforward and
 accessible format. Look through and explore each page to get the most out of scikit-SUNDAE and start integrating powerful numerical solvers into your Python projects.
@@ -31,3 +31,4 @@ accessible format. Look through and explore each page to get the most out of sci
    linear_solvers.rst
    event_functions.rst
    explicit_jacobians.rst 
+   quadratures.rst

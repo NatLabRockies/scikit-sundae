@@ -6,6 +6,7 @@ cdef extern from "idas/idas.h":
     # user-supplied functions
     ctypedef int (*IDAResFn)(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector rr, void* data) except -1
     ctypedef int (*IDARootFn)(sunrealtype t, N_Vector yy, N_Vector yp, sunrealtype* ee, void* data) except -1
+    ctypedef int (*IDAQuadRhsFn)(sunrealtype t, N_Vector yy, N_Vector yp, N_Vector qq, void* data) except -1
 
     # itask
     int IDA_NORMAL
@@ -53,6 +54,15 @@ cdef extern from "idas/idas.h":
 
     # rootfinding optional input functions
     int IDASetRootDirection(void* mem, int* direction)
+
+    # quadrature initialization and extraction functions
+    int IDAQuadInit(void* mem, IDAQuadRhsFn quadfn, N_Vector q0)
+    int IDAQuadReInit(void* mem, N_Vector q0)
+    int IDAGetQuad(void* mem, sunrealtype* tret, N_Vector qout)
+
+    # quadrature optional input functions
+    int IDAQuadSStolerances(void* mem, sunrealtype rtol, sunrealtype atol)
+    int IDASetQuadErrCon(void* mem, sunbooleantype errcon)
 
     # solver function
     int IDASolve(void* mem, sunrealtype tend, sunrealtype* tret, N_Vector yret,

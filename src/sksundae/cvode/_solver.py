@@ -127,7 +127,11 @@ class CVODE:
             `JJ[i,j] = dyp_i/dy_j`. An internal finite difference method is
             applied when None (default). Note that the template for `JJ` is
             determined by the linear solver choice: a 1D array for 'sparse' or
-            2D array for 'dense' and 'band'. See the notes for more information.
+            2D array for 'dense' and 'band'. Only compatible with matrix-based
+            linear solvers. See the notes for more information.
+        quad : CVODEQuad or None, optional
+            Quadrature function and settings. Must be an instance of CVODEQuad
+            if not None (default). Requires 'q0' in 'init_step' and 'solve'.
         precond : CVODEPrecond or None, optional
             Preconditioner functions. Only compatible with iterative linear
             solvers. Must be an instance of CVODEPrecond if not None (default).
@@ -161,8 +165,8 @@ class CVODE:
         When any user-defined function requires data outside of their normal
         arguments, you can supply optional 'userdata'. When given, 'userdata'
         must appear in ALL function signatures ('rhsfn', 'eventsfn', 'jacfn',
-        'precond', and 'jactimes') even if it is not used in all functions. Of
-        course this does not apply to functions that are provided as `None`.
+        'quad', 'precond', and 'jactimes') even if it is not used in all
+        functions. This does not apply to functions that are provided as `None`.
         Note that 'userdata' only takes up one argument position; however,
         'userdata' can be any Python object. Therefore, to pass more than one
         extra argument you should pack all data into a single tuple, dict,
@@ -278,7 +282,12 @@ class CVODE:
         """Custom pickling support due to C-extension."""
         return (_deserialize_cvode, self.__init_data)
 
-    def init_step(self, t0: float, y0: ndarray) -> CVODEResult:
+    def init_step(
+        self,
+        t0: float,
+        y0: ndarray,
+        q0: ndarray | None = None,
+    ) -> CVODEResult:
         """
         Initialize the solver.
 
@@ -293,6 +302,10 @@ class CVODE:
         y0 : array_like[float], shape(m,)
             State variable values at 't0'. The length should match the number
             of equations in 'rhsfn'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 't0'. Required when 'quad' is given and must
+            be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -307,9 +320,11 @@ class CVODE:
             Failed to allocate memory for the CVODE solver.
         RuntimeError
             A SUNDIALS function returned NULL or was unsuccessful.
+        ValueError
+            'q0' is required with 'quad', and not allowed without it.
 
         """
-        return self.__CVODE.init_step(t0, y0)
+        return self.__CVODE.init_step(t0, y0, q0)
 
     def step(
         self,
@@ -369,7 +384,12 @@ class CVODE:
         """
         return self.__CVODE.step(t, method, tstop)
 
-    def solve(self, tspan: ndarray, y0: ndarray) -> CVODEResult:
+    def solve(
+        self,
+        tspan: ndarray,
+        y0: ndarray,
+        q0: ndarray | None = None,
+    ) -> CVODEResult:
         """
         Return the solution across 'tspan'.
 
@@ -382,6 +402,10 @@ class CVODE:
         y0 : array_like[float], shape(m,)
             State variable values at 'tspan[0]'. The length should match the
             number of equations in 'rhsfn'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 'tspan[0]'. Required when 'quad' is given and
+            must be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -396,9 +420,11 @@ class CVODE:
             'tspan' must be strictly increasing or decreasing.
         ValueError
             'tspan' length must be >= 2.
+        ValueError
+            'q0' is required with 'quad', and not allowed without it.
 
         """
-        return self.__CVODE.solve(tspan, y0)
+        return self.__CVODE.solve(tspan, y0, q0)
 
 
 def _deserialize_cvode(rhsfn: Callable, options: dict) -> CVODE:

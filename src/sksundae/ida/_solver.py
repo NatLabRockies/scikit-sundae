@@ -134,6 +134,11 @@ class IDA:
             internal finite difference method is applied when None (default).
             Note that the template for `JJ` is determined by the linear solver
             choice: a 1D array for 'sparse' or 2D array for 'dense' and 'band'.
+            Only compatible with matrix-based linear solvers. See the notes for
+            more information.
+        quad : IDAQuad or None, optional
+            Quadrature function and settings. Must be an instance of IDAQuad
+            if not None (default). Requires 'q0' in 'init_step' and 'solve'.
             See the notes for more information.
         precond : IDAPrecond or None, optional
             Preconditioner functions. Only compatible with iterative linear
@@ -168,8 +173,8 @@ class IDA:
         When any user-defined function requires data outside of their normal
         arguments, you can supply optional 'userdata'. When given, 'userdata'
         must appear in ALL function signatures ('resfn', 'eventsfn', 'jacfn',
-        'precond', and 'jactimes') even if it is not used in all functions. Of
-        course this does not apply to functions that are provided as `None`.
+        'quad', 'precond', and 'jactimes') even if it is not used in all
+        functions. This does not apply to functions that are provided as `None`.
         Note that 'userdata' only takes up one argument position; however,
         'userdata' can be any Python object. Therefore, to pass more than one
         extra argument you should pack all data into a single tuple, dict,
@@ -297,7 +302,13 @@ class IDA:
         """Custom pickling support due to C-extension."""
         return (_deserialize_ida, self.__init_data)
 
-    def init_step(self, t0: float, y0: ndarray, yp0: ndarray) -> IDAResult:
+    def init_step(
+        self,
+        t0: float,
+        y0: ndarray,
+        yp0: ndarray,
+        q0: ndarray | None = None,
+    ) -> IDAResult:
         """
         Initialize the solver.
 
@@ -315,6 +326,10 @@ class IDA:
         yp0 : array_like[float], shape(m,)
             Time derivatives for the 'y0' array, evaluated at 't0'. The length
             and indexing should be consistent with 'y0'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 't0'. Required when 'quad' is given and must
+            be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -331,9 +346,11 @@ class IDA:
             A SUNDIALS function returned NULL or was unsuccessful.
         ValueError
             'y0' and 'yp0' must be the same length.
+        ValueError
+            'q0' is required with 'quad', and not allowed without it.
 
         """
-        return self.__IDA.init_step(t0, y0, yp0)
+        return self.__IDA.init_step(t0, y0, yp0, q0)
 
     def step(
         self,
@@ -393,7 +410,13 @@ class IDA:
         """
         return self.__IDA.step(t, method, tstop)
 
-    def solve(self, tspan: ndarray, y0: ndarray, yp0: ndarray) -> IDAResult:
+    def solve(
+        self,
+        tspan: ndarray,
+        y0: ndarray,
+        yp0: ndarray,
+        q0: ndarray | None = None,
+    ) -> IDAResult:
         """
         Return the solution across 'tspan'.
 
@@ -409,6 +432,10 @@ class IDA:
         yp0 : array_like[float], shape(m,)
             Time derivatives for the 'y0' array, evaluated at 'tspan[0]'. The
             length and indexing should be consistent with 'y0'.
+        q0 : array_like[float], shape(num_quads,) or None, optional
+            Quadrature values at 'tspan[0]'. Required when 'quad' is given and
+            must be None otherwise (default). The length sets the number of
+            quadratures.
 
         Returns
         -------
@@ -423,9 +450,11 @@ class IDA:
             'tspan' must be strictly increasing or decreasing.
         ValueError
             'tspan' length must be >= 2.
+        ValueError
+            'q0' is required with 'quad', and not allowed without it.
 
         """
-        return self.__IDA.solve(tspan, y0, yp0)
+        return self.__IDA.solve(tspan, y0, yp0, q0)
 
 
 def _deserialize_ida(resfn: Callable, options: dict) -> IDA:

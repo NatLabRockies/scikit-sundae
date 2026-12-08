@@ -3,6 +3,7 @@
 ## [Unreleased](https://github.com/NatLabRockies/scikit-sundae)
 
 ### New Features
+- Add quadrature integration with `quad=IDAQuad/CVODEQuad` and `q0` input to solve methods ([#66](https://github.com/NatLabRockies/scikit-sundae/pull/66))
 - Group events outputs (e.g., `i`, `t`, `y`, etc.) into `events` container in results ([#65](https://github.com/NatLabRockies/scikit-sundae/pull/65))
 - Add build option that includes line tracing; setup with `codecov` ([#62](https://github.com/NatLabRockies/scikit-sundae/pull/62))
 
