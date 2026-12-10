@@ -106,7 +106,6 @@ dev = [
     "ruff",
     "nox[uv]",
     "codespell",
-    "genbadge[all]",
     "scikit-sundae[docs,tests]",
 ]
 
