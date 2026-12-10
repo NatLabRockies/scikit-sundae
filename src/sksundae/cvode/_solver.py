@@ -15,7 +15,7 @@ class CVODE:
     def __init__(self, rhsfn: Callable, **options) -> None:
         """
         A class to wrap the C-based variable-coefficient ordinary differential
-        equations (CVODE) solver from SUNDIALS [1]_ [2]_.
+        equations (CVODE) solver from SUNDIALS [#cv1]_ [#cv2]_.
 
         Parameters
         ----------
@@ -47,12 +47,13 @@ class CVODE:
             each variable. The default is 1e-6.
         linsolver : {'dense', 'band', 'sparse', ...}, optional
             Choice of linear solver, defaults to 'dense'. 'band' requires both
-            'lband' and 'uband'. 'sparse' uses SuperLU_MT [3]_ and requires
+            'lband' and 'uband'. 'sparse' uses SuperLU_MT [#cv3]_ and requires
             'sparsity'. When using an iterative method ('gmres', 'bicgstab',
             'tfqmr') the number of Krylov dimensions is set using 'krylov_dim'.
             'lapackdense' and 'lapackband' can also be used as alternatives to
-            'dense' and 'band'. They use OpenBLAS-linked LAPACK [4]_ routines,
-            but can have noticeable overhead for small (<100) systems.
+            'dense' and 'band'. They use routines from included OpenBLAS-linked
+            LAPACK extensions [#cv4]_, but can have noticeable overhead for
+            small (<100) systems.
         lband : int or None, optional
             Lower Jacobian bandwidth. Given a system `yp = f(t, y)`, the
             Jacobian is `J = df_i/dy_j`. Required if 'linsolver' is 'band'.
@@ -229,18 +230,18 @@ class CVODE:
 
         References
         ----------
-        .. [1] A. C. Hindmarsh, P. N. Brown, K. E. Grant, S. L. Lee, R.
+        .. [#cv1] A. C. Hindmarsh, P. N. Brown, K. E. Grant, S. L. Lee, R.
            Serban, D. E. Shumaker, and C. S. Woodward, "SUNDIALS: Suite of
            Nonlinear and Differential/Algebraic Equation Solvers," ACM TOMS,
            2005, DOI: 10.1145/1089014.1089020
-        .. [2] D. J. Gardner, D. R. Reynolds, C. S. Woodward, C. J. Balos,
+        .. [#cv2] D. J. Gardner, D. R. Reynolds, C. S. Woodward, C. J. Balos,
            "Enabling new flexibility in the SUNDIALS suite of nonlinear and
            differential/algebraic equation solvers," ACM TOMS, 2022,
            DOI: 10.1145/3539801
-        .. [3] J. W. Demmel, J. R. Gilbert, and X. S. Li, "An Asynchronous
+        .. [#cv3] J. W. Demmel, J. R. Gilbert, and X. S. Li, "An Asynchronous
            Parallel Supernodal Algorithm for Sparse Gaussian Elimination,"
            SIMAX, 1999, DOI: 10.1137/S0895479897317685
-        .. [4] E. Anderson, Z. Bai, C. Bischof, S. Blackford, J. Demmel, J.
+        .. [#cv4] E. Anderson, Z. Bai, C. Bischof, S. Blackford, J. Demmel, J.
            Dongarra, J. Du Croz, A. Greenbaum, S. Hammarling, A. McKenney, D.
            Sorensen, "LAPACK Users' Guide," Society for Industrial and Applied
            Mathematics, 1999, Philidelphia, PA.
